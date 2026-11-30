@@ -1,0 +1,192 @@
+import secrets
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.orm import Session
+from typing import List
+from app.core.database import get_db
+from app.core.security import get_current_user, require_admin
+from app.models.user import User
+from app.models.pond import Farm, Pond, MonitoringSystem
+from app.schemas.pond import (
+    MonitoringSystemCreate,
+    MonitoringSystemResponse,
+    PondCreate,
+    PondUpdate,
+    PondResponse
+)
+
+router = APIRouter(prefix="/api/ponds", tags=["Pond & Monitoring System Management"])
+
+# --- MONITORING SYSTEM ENDPOINTS (Phase 5) ---
+
+@router.post("/systems")
+def register_monitoring_system(
+    payload: MonitoringSystemCreate,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin)
+):
+    system_id_code = payload.system_id_code.strip().upper()
+    # 1. Check if ANY admin has already claimed this ESP Device ID
+    existing = db.query(MonitoringSystem).filter(
+        MonitoringSystem.system_id_code == system_id_code
+    ).first()
+
+    if existing:
+        if existing.farm_id == admin.farm_id:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Device '{payload.system_id_code}' is already registered on your farm."
+            )
+        else:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Access Denied: ESP Device '{payload.system_id_code}' is already locked to another farm."
+            )
+
+    new_system = MonitoringSystem(
+        system_id_code=system_id_code,
+        monitoring_frequency=payload.monitoring_frequency,
+        farm_id=admin.farm_id,
+        api_key=secrets.token_urlsafe(32)
+    )
+    db.add(new_system)
+    db.commit()
+    db.refresh(new_system)
+    return new_system
+
+@router.get("/systems", response_model=List[MonitoringSystemResponse])
+def list_monitoring_systems(
+    db: Session = Depends(get_db),
+    current_admin: User = Depends(require_admin)
+):
+    return db.query(MonitoringSystem).filter(
+        MonitoringSystem.farm_id == current_admin.farm_id
+    ).all()
+
+# --- POND MANAGEMENT & ROLE ASSIGNMENT ENDPOINTS (Phases 3 & 4) ---
+
+@router.post("/", response_model=PondResponse, status_code=status.HTTP_201_CREATED)
+def create_pond(
+    payload: PondCreate,
+    db: Session = Depends(get_db),
+    current_admin: User = Depends(require_admin)
+):
+    farm = db.query(Farm).filter(Farm.admin_id == current_admin.id).first()
+    if not farm:
+        raise HTTPException(status_code=404, detail="Farm profile not found for admin")
+
+    pond_id_code = payload.pond_id_code.strip().upper()
+    if not pond_id_code or db.query(Pond.id).filter(Pond.pond_id_code == pond_id_code).first() is not None:
+        raise HTTPException(status_code=400, detail="A pond with this unique ID already exists.")
+    if payload.fish_species not in {"Catfish", "Tilapia"}:
+        raise HTTPException(status_code=400, detail="Fish species must be Catfish or Tilapia.")
+
+    if payload.monitoring_system_id:
+        system = db.query(MonitoringSystem).filter(
+            MonitoringSystem.id == payload.monitoring_system_id,
+            MonitoringSystem.farm_id == farm.id
+        ).first()
+        if not system:
+            raise HTTPException(
+                status_code=403,
+                detail="Invalid monitoring system or device belongs to another farm."
+            )
+    if payload.manager_id:
+        manager = db.query(User).filter(
+            User.id == payload.manager_id,
+            User.role == "manager",
+            User.farm_id == farm.id,
+        ).first()
+        if not manager:
+            raise HTTPException(status_code=400, detail="Invalid manager assignment.")
+    if payload.farmer_id:
+        farmer = db.query(User).filter(
+            User.id == payload.farmer_id,
+            User.role == "farmer",
+            User.farm_id == farm.id,
+        ).first()
+        if not farmer:
+            raise HTTPException(status_code=400, detail="Invalid farmer assignment.")
+
+    new_pond = Pond(
+        pond_id_code=pond_id_code,
+        name=payload.name.strip(),
+        farm_id=farm.id,
+        fish_species=payload.fish_species,
+        monitoring_system_id=payload.monitoring_system_id,
+        manager_id=payload.manager_id,
+        farmer_id=payload.farmer_id
+    )
+    db.add(new_pond)
+    db.commit()
+    db.refresh(new_pond)
+    return new_pond
+@router.get("/", response_model=List[PondResponse])
+def get_accessible_ponds(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """Returns all ponds for Admin, or only assigned ponds for Manager and Farmer."""
+    if current_user.role == "admin":
+        farm = db.query(Farm).filter(Farm.admin_id == current_user.id).first()
+        return db.query(Pond).filter(Pond.farm_id == farm.id).all() if farm else []
+    elif current_user.role == "manager":
+        return db.query(Pond).filter(Pond.manager_id == current_user.id).all()
+    elif current_user.role == "farmer":
+        return db.query(Pond).filter(Pond.farmer_id == current_user.id).all()
+    return []
+
+@router.patch("/{pond_id}", response_model=PondResponse)
+def update_pond_assignments(
+    pond_id: int,
+    payload: PondUpdate,
+    db: Session = Depends(get_db),
+    current_admin: User = Depends(require_admin)
+):
+    pond = db.query(Pond).filter(Pond.id == pond_id).first()
+    if not pond or pond.farm_id != current_admin.farm_id:
+        raise HTTPException(status_code=404, detail="Pond not found.")
+
+    update_data = payload.model_dump(exclude_unset=True)
+    if "fish_species" in update_data and update_data["fish_species"] not in {"Catfish", "Tilapia"}:
+        raise HTTPException(status_code=400, detail="Fish species must be Catfish or Tilapia.")
+    if "manager_id" in update_data and update_data["manager_id"] is not None:
+        manager = db.query(User).filter(
+            User.id == update_data["manager_id"],
+            User.role == "manager",
+            User.farm_id == current_admin.farm_id,
+        ).first()
+        if not manager:
+            raise HTTPException(status_code=400, detail="Invalid manager assignment.")
+    if "farmer_id" in update_data and update_data["farmer_id"] is not None:
+        farmer = db.query(User).filter(
+            User.id == update_data["farmer_id"],
+            User.role == "farmer",
+            User.farm_id == current_admin.farm_id,
+        ).first()
+        if not farmer:
+            raise HTTPException(status_code=400, detail="Invalid farmer assignment.")
+    if "monitoring_system_id" in update_data and update_data["monitoring_system_id"] is not None:
+        system = db.query(MonitoringSystem).filter(
+            MonitoringSystem.id == update_data["monitoring_system_id"],
+            MonitoringSystem.farm_id == current_admin.farm_id,
+        ).first()
+        if not system:
+            raise HTTPException(status_code=400, detail="Invalid monitoring system.")
+    for key, value in update_data.items():
+        setattr(pond, key, value)
+
+    db.commit()
+    db.refresh(pond)
+    return pond
+
+@router.get("/staff", tags=["Authentication & Role Management"])
+def list_farm_staff(
+    db: Session = Depends(get_db),
+    current_admin: User = Depends(require_admin)
+):
+    """Allows Admin to view only Managers and Farmers on this farm."""
+    staff = db.query(User).filter(
+        User.farm_id == current_admin.farm_id,
+        User.role.in_(["manager", "farmer"]),
+    ).all()
+    return [{"id": s.id, "full_name": s.full_name, "username": s.username, "role": s.role} for s in staff]

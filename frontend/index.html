@@ -1,0 +1,1383 @@
+  <!DOCTYPE html>
+  <html lang="en">
+  <head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RAIN Smart Pond | Water Quality Monitoring System</title>
+  <meta name="description" content="Monitor fish pond water quality, understand risk, and take action with R.A.I.N. Smart Pond." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    :root {
+      color-scheme: light;
+      --pond-ink: #172a2a;
+      --pond-primary: #103b3b;
+      --pond-teal: #2b7773;
+      --pond-lime: #d0e87a;
+      --pond-mist: #f2f5f0;
+      --pond-surface: #ffffff;
+      --pond-line: #d8e1db;
+      --pond-muted: #526967;
+      --pond-safe: #27785d;
+      --pond-watch: #9a5a10;
+      --pond-critical: #ad3933;
+    }
+
+    body {
+      background: var(--pond-mist);
+      color: var(--pond-ink);
+      font-family: "DM Sans", sans-serif;
+    }
+
+    h1, h2, h3, h4 {
+      font-family: "Manrope", sans-serif;
+    }
+
+    button, input, select {
+      font: inherit;
+    }
+
+    button, a, select, input {
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    :focus-visible {
+      outline: 3px solid #799d36;
+      outline-offset: 3px;
+    }
+
+    .auth-screen {
+      min-height: 100vh;
+      padding: 0 6vw;
+      overflow: hidden;
+      background:
+        radial-gradient(ellipse at 14% 82%, rgba(208, 232, 122, 0.18), transparent 34%),
+        linear-gradient(135deg, #f4f7f2 0%, #e8f0eb 100%);
+    }
+
+    .landing-nav, .landing-layout, .landing-footer {
+      width: min(100%, 1280px);
+      margin-inline: auto;
+    }
+
+    .landing-nav {
+      min-height: 86px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid rgba(16, 59, 59, 0.12);
+    }
+
+    .brand-lockup {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      color: var(--pond-primary);
+      font: 800 17px "Manrope", sans-serif;
+      letter-spacing: -0.04em;
+    }
+
+    .brand-mark {
+      width: 38px;
+      height: 38px;
+      display: grid;
+      place-items: center;
+      color: var(--pond-lime);
+      background: var(--pond-primary);
+      border-radius: 12px 12px 12px 4px;
+    }
+
+    .landing-nav-note, .landing-footer {
+      color: var(--pond-muted);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+
+    .landing-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1.06fr) minmax(360px, 0.94fr);
+      align-items: center;
+      gap: clamp(40px, 7vw, 96px);
+      padding-block: clamp(48px, 7vh, 84px);
+    }
+
+    .landing-eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      color: var(--pond-teal);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+    }
+
+    .landing-eyebrow::before {
+      width: 22px;
+      height: 2px;
+      content: "";
+      background: #89a940;
+    }
+
+    .landing-copy h1 {
+      max-width: 640px;
+      margin: 20px 0 18px;
+      color: var(--pond-primary);
+      font-size: clamp(42px, 5.1vw, 68px);
+      font-weight: 800;
+      letter-spacing: -0.065em;
+      line-height: 1.04;
+    }
+
+    .landing-copy > p {
+      max-width: 560px;
+      color: var(--pond-muted);
+      font-size: 17px;
+      line-height: 1.75;
+    }
+
+    .landing-features {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 29px;
+    }
+
+    .landing-features div {
+      padding-left: 12px;
+      border-left: 2px solid #bfd47b;
+    }
+
+    .landing-features strong {
+      display: block;
+      color: var(--pond-primary);
+      font-size: 12px;
+      line-height: 1.4;
+    }
+
+    .landing-features span {
+      display: block;
+      margin-bottom: 5px;
+      color: var(--pond-muted);
+      font-size: 10px;
+      line-height: 1.4;
+    }
+
+    .landing-cta {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 24px;
+      padding: 13px 18px;
+      color: #fff;
+      background: var(--pond-primary);
+      border-radius: 10px;
+      font-size: 14px;
+      font-weight: 700;
+      text-decoration: none;
+      transition: background 160ms ease, transform 160ms ease;
+    }
+
+    .landing-cta:hover {
+      background: var(--pond-teal);
+      transform: translateY(-2px);
+    }
+
+    .pond-scene {
+      position: relative;
+      min-height: 210px;
+      margin-top: 38px;
+      overflow: hidden;
+      background: linear-gradient(135deg, #103b3b, #2b7773);
+      border: 1px solid rgba(16, 59, 59, 0.15);
+      border-radius: 20px;
+      box-shadow: 0 22px 50px rgba(16, 59, 59, 0.13);
+    }
+
+    .pond-scene::before, .pond-scene::after {
+      position: absolute;
+      right: -9%;
+      bottom: -82%;
+      width: 82%;
+      aspect-ratio: 1;
+      content: "";
+      border: 1px solid rgba(208, 232, 122, 0.28);
+      border-radius: 50%;
+      box-shadow: 0 0 0 22px rgba(208, 232, 122, 0.06), 0 0 0 46px rgba(208, 232, 122, 0.05);
+    }
+
+    .pond-scene::after {
+      right: 24%;
+      bottom: -105%;
+      width: 62%;
+      opacity: 0.55;
+    }
+
+    .pond-scene-label {
+      position: absolute;
+      top: 22px;
+      left: 24px;
+      color: rgba(255,255,255,0.68);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+    }
+
+    .pond-scene-reading {
+      position: absolute;
+      z-index: 1;
+      right: 22px;
+      bottom: 20px;
+      padding: 12px 15px;
+      color: var(--pond-primary);
+      background: #fff;
+      border: 1px solid rgba(255,255,255,0.6);
+      border-radius: 12px;
+      box-shadow: 0 10px 24px rgba(4, 28, 29, 0.2);
+    }
+
+    .pond-scene-reading span {
+      display: block;
+      color: var(--pond-muted);
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+
+    .pond-scene-reading strong {
+      display: block;
+      margin-top: 3px;
+      font: 600 21px "IBM Plex Mono", monospace;
+    }
+
+    .pond-scene-reading em {
+      color: var(--pond-safe);
+      font-size: 10px;
+      font-style: normal;
+      font-weight: 700;
+    }
+
+    .pond-probe {
+      position: absolute;
+      top: 46px;
+      left: 43%;
+      width: 2px;
+      height: 128px;
+      background: linear-gradient(#d0e87a 0 72%, rgba(208,232,122,0.15) 72%);
+      transform: rotate(12deg);
+    }
+
+    .pond-probe::after {
+      position: absolute;
+      bottom: 0;
+      left: -4px;
+      width: 10px;
+      height: 20px;
+      content: "";
+      background: #d0e87a;
+      border-radius: 3px;
+    }
+
+    .sample-label {
+      position: absolute;
+      top: 23px;
+      right: 23px;
+      color: #e4f2b9;
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+    }
+
+    .auth-card {
+      width: 100%;
+      max-width: 480px;
+      margin-left: auto;
+      padding: clamp(24px, 3vw, 38px);
+      color: var(--pond-ink);
+      background: var(--pond-surface);
+      border: 1px solid var(--pond-line);
+      border-radius: 22px;
+      box-shadow: 0 24px 64px rgba(16, 59, 59, 0.11);
+    }
+
+    .auth-card h2 {
+      color: var(--pond-primary);
+      font-size: 25px;
+      letter-spacing: -0.04em;
+    }
+
+    .auth-tabs {
+      background: var(--pond-mist) !important;
+      border-color: var(--pond-line) !important;
+    }
+
+    .auth-tabs button.bg-emerald-600 {
+      background: var(--pond-primary) !important;
+      color: #fff !important;
+    }
+
+    .auth-tabs button.text-slate-400 {
+      color: var(--pond-muted) !important;
+    }
+
+    #auth-screen input {
+      color: var(--pond-ink) !important;
+      background: #f8faf7 !important;
+      border-color: var(--pond-line) !important;
+    }
+
+    #auth-screen input::placeholder {
+      color: #879692 !important;
+    }
+
+    #auth-screen label {
+      color: var(--pond-muted) !important;
+    }
+
+    #auth-screen button.bg-emerald-600 {
+      color: #fff !important;
+      background: var(--pond-primary) !important;
+      box-shadow: 0 8px 18px rgba(16, 59, 59, 0.16);
+    }
+
+    #auth-screen button.bg-emerald-600:hover {
+      background: var(--pond-teal) !important;
+    }
+
+    .landing-footer {
+      padding: 0 0 26px;
+      font-size: 10px;
+      letter-spacing: 0.1em;
+    }
+
+    #dashboard-screen {
+      color: var(--pond-ink);
+      background: var(--pond-mist);
+    }
+
+    #dashboard-screen > aside {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      align-self: flex-start;
+      background: var(--pond-primary) !important;
+      border-color: rgba(255,255,255,0.12) !important;
+    }
+
+    #dashboard-screen > aside .text-white {
+      color: #fff !important;
+    }
+
+    #dashboard-screen > aside .text-slate-400 {
+      color: #b7cfca !important;
+    }
+
+    .dashboard-brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      color: #fff;
+      font: 800 14px "Manrope", sans-serif;
+      letter-spacing: -0.035em;
+    }
+
+    .dashboard-brand .brand-mark {
+      width: 31px;
+      height: 31px;
+      flex: 0 0 auto;
+      background: rgba(255,255,255,0.12);
+      border: 1px solid rgba(255,255,255,0.16);
+      border-radius: 9px 9px 9px 3px;
+    }
+
+    .dashboard-brand-name {
+      white-space: nowrap;
+    }
+
+    .dashboard-brand small {
+      display: block;
+      color: #b7cfca;
+      font: 500 10px "DM Sans", sans-serif;
+      letter-spacing: 0.02em;
+    }
+
+    #dashboard-screen > aside .nav-btn {
+      border-color: transparent !important;
+      transition: background 150ms ease, color 150ms ease;
+    }
+
+    #dashboard-screen > aside .nav-btn:hover {
+      color: #fff !important;
+      background: rgba(255,255,255,0.1) !important;
+    }
+
+    #dashboard-screen > aside .nav-btn[class~="bg-emerald-600/15"] {
+      color: var(--pond-primary) !important;
+      background: var(--pond-lime) !important;
+      border-color: var(--pond-lime) !important;
+    }
+
+    #dashboard-screen > aside button.bg-slate-800 {
+      color: #fff !important;
+      background: rgba(255,255,255,0.1) !important;
+      border: 1px solid rgba(255,255,255,0.18);
+    }
+
+    #dashboard-screen > aside button.bg-slate-800:hover {
+      color: #fff !important;
+      background: rgba(255,255,255,0.18) !important;
+    }
+
+    #dashboard-screen main {
+      background:
+        radial-gradient(ellipse at 92% 0%, rgba(208,232,122,0.12), transparent 30%),
+        var(--pond-mist);
+    }
+
+    #dashboard-screen main .bg-slate-900 {
+      background: var(--pond-surface) !important;
+    }
+
+    #dashboard-screen main [class*="bg-slate-950"] {
+      background: #f6f8f5 !important;
+    }
+
+    #dashboard-screen main [class*="bg-slate-800"] {
+      background: #e8efeb !important;
+    }
+
+    #dashboard-screen main [class*="border-slate-"] {
+      border-color: var(--pond-line) !important;
+    }
+
+    #dashboard-screen main .text-white,
+    #dashboard-screen main .text-slate-100,
+    #dashboard-screen main .text-slate-200,
+    #dashboard-screen main .text-slate-300 {
+      color: var(--pond-ink) !important;
+    }
+
+    #dashboard-screen main .text-slate-400,
+    #dashboard-screen main .text-slate-500 {
+      color: var(--pond-muted) !important;
+    }
+
+    #dashboard-screen main .text-emerald-300,
+    #dashboard-screen main .text-emerald-400 {
+      color: var(--pond-safe) !important;
+    }
+
+    #dashboard-screen main .text-amber-300,
+    #dashboard-screen main .text-amber-400 {
+      color: var(--pond-watch) !important;
+    }
+
+    #dashboard-screen main .text-red-300,
+    #dashboard-screen main .text-red-400 {
+      color: var(--pond-critical) !important;
+    }
+
+    #dashboard-screen main button.bg-emerald-600 {
+      color: #fff !important;
+      background: var(--pond-primary) !important;
+    }
+
+    #dashboard-screen main button.bg-emerald-600:hover {
+      background: var(--pond-teal) !important;
+    }
+
+    #dashboard-screen main input,
+    #dashboard-screen main select {
+      color: var(--pond-ink) !important;
+      background-color: #f8faf7 !important;
+      border-color: var(--pond-line) !important;
+    }
+
+    #dashboard-screen main input::placeholder {
+      color: #879692 !important;
+    }
+
+    #dashboard-screen main canvas {
+      max-width: 100%;
+    }
+
+    .pond-mono {
+      font-family: "IBM Plex Mono", monospace;
+    }
+
+    @media (max-width: 900px) {
+      .auth-screen {
+        padding-inline: 5vw;
+      }
+
+      .landing-layout {
+        grid-template-columns: 1fr;
+        gap: 38px;
+        max-width: 620px;
+        padding-block: 42px;
+      }
+
+      .landing-copy h1 {
+        max-width: 580px;
+        font-size: clamp(40px, 8vw, 58px);
+      }
+
+      .auth-card {
+        max-width: none;
+      }
+
+      #dashboard-screen > aside {
+        position: static;
+        height: auto;
+      }
+    }
+
+    @media (max-width: 640px) {
+      .auth-screen {
+        padding-inline: 18px;
+      }
+
+      .landing-nav {
+        min-height: 70px;
+      }
+
+      .landing-nav-note {
+        max-width: 130px;
+        font-size: 9px;
+        text-align: right;
+      }
+
+      .landing-copy h1 {
+        font-size: 42px;
+      }
+
+      .landing-copy > p {
+        font-size: 15px;
+      }
+
+      .landing-features {
+        gap: 7px;
+      }
+
+      .landing-features div {
+        padding-left: 8px;
+      }
+
+      .landing-features strong {
+        font-size: 11px;
+      }
+
+      .pond-scene {
+        min-height: 170px;
+        margin-top: 28px;
+      }
+
+      .auth-card {
+        padding: 23px 20px;
+        border-radius: 18px;
+      }
+
+      #dashboard-screen > aside nav {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      #dashboard-screen main {
+        padding: 20px 16px;
+      }
+
+      #dashboard-screen main .grid-cols-2 {
+        grid-template-columns: 1fr 1fr;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        scroll-behavior: auto !important;
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+      }
+    }
+  </style>
+  </head>
+  <body class="antialiased min-h-screen">
+
+  <!-- ==================== AUTHENTICATION SCREEN ==================== -->
+  <div id="auth-screen" class="auth-screen">
+  <header class="landing-nav">
+  <div class="brand-lockup">
+    <span class="brand-mark" aria-hidden="true">
+      <svg width="23" height="23" viewBox="0 0 24 24" fill="none">
+        <path d="M3 9.5c2.1 0 2.1-1.6 4.2-1.6s2.1 1.6 4.2 1.6 2.1-1.6 4.2-1.6 2.1 1.6 4.2 1.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        <path d="M4.5 14c1.8 0 1.8-1.3 3.6-1.3s1.8 1.3 3.6 1.3 1.8-1.3 3.6-1.3 1.8 1.3 3.6 1.3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        <path d="M7 18.2c1.2 0 1.2-.9 2.4-.9s1.2.9 2.4.9 1.2-.9 2.4-.9 1.2.9 2.4.9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+      </svg>
+    </span>
+    <span>R.A.I.N. <span style="font-weight:500">Smart Pond</span></span>
+  </div>
+  <span class="landing-nav-note">Water quality for working fish farms</span>
+</header>
+  <main class="landing-layout">
+  <section class="landing-copy" aria-labelledby="landing-title">
+  <span class="landing-eyebrow">Pond health, made clear</span>
+  <h1 id="landing-title">Know when your pond needs you.</h1>
+  <p>Bring water readings, fish-specific assessments, and practical next steps into one clear view—so you can focus on the right action at the right time.</p>
+  <a class="landing-cta" href="#login-form">
+  Access Dashboard
+  <span aria-hidden="true">→</span>
+  </a>
+  <div class="landing-features" aria-label="Platform capabilities">
+  <div><span>01 · COLLECT</span><strong>Sensor and test-kit readings</strong></div>
+  <div><span>02 · ASSESS</span><strong>Catfish and Tilapia guidance</strong></div>
+  <div><span>03 · ACT</span><strong>Clear alerts and next steps</strong></div>
+  </div>
+  <div class="pond-scene" role="img" aria-label="Illustration of a water sensor and sample pond reading">
+  <span class="pond-scene-label">A clearer view of pond conditions</span>
+  <span class="sample-label">ILLUSTRATIVE READING</span>
+  <span class="pond-probe" aria-hidden="true"></span>
+  <div class="pond-scene-reading">
+  <span>Water quality</span>
+  <strong>pH 7.2</strong>
+  <em>Within reference range</em>
+  </div>
+  </div>
+  </section>
+
+  <section class="login-column" aria-label="Sign in or create an administrator account">
+  <div class="auth-card">
+  <div class="mb-6">
+  <span class="inline-block px-3 py-1 text-xs font-semibold tracking-wider uppercase bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 rounded-full mb-3">
+  Farm monitoring platform
+  </span>
+  <h2 class="font-bold tracking-tight">Your farm, at a glance.</h2>
+  <p class="text-sm text-slate-400 mt-1">Sign in to check pond health and recent readings.</p>
+  </div>
+
+  <!-- Auth Mode Tabs -->
+  <div class="auth-tabs grid grid-cols-2 gap-2 p-1 bg-slate-950 rounded-lg mb-6 border border-slate-800">
+  <button id="tab-login" onclick="switchAuthTab('login')" class="py-2 text-sm font-medium rounded-md bg-emerald-600 text-white transition">
+  Sign In
+  </button>
+  <button id="tab-register" onclick="switchAuthTab('register')" class="py-2 text-sm font-medium rounded-md text-slate-400 hover:text-white transition">
+  First Admin Setup
+  </button>
+  </div>
+
+  <!-- Alert Message Box -->
+  <div id="auth-error" class="hidden mb-4 p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-400 text-sm"></div>
+
+<!-- Login Form -->
+  <form id="login-form" onsubmit="handleLogin(event)" class="space-y-4">
+    <div>
+      <label for="login-username" class="block text-xs font-semibold uppercase text-slate-400 mb-1">Username</label>
+      <input type="text" id="login-username" required placeholder="Enter your username"
+        class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-white" />
+    </div>
+
+    <div>
+      <div class="flex items-center justify-between mb-1">
+        <label for="login-password" class="block text-xs font-semibold uppercase text-slate-400">Password</label>
+        <button type="button" onclick="switchAuthTab('forgot')" class="text-xs text-emerald-400 hover:text-emerald-300">
+          Forgot Password?
+        </button>
+      </div>
+      <div class="relative">
+        <input type="password" id="login-password" required placeholder="••••••••"
+          class="w-full px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-lg text-white pr-10" />
+        <button type="button" onclick="togglePassword('login-password', this)"
+          aria-label="Toggle password visibility"
+          class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-sm">
+          👁️
+        </button>
+      </div>
+    </div>
+
+    <!-- CRITICAL: type="submit" enables the keyboard Enter key -->
+    <button type="submit" class="w-full py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-lg transition">
+      Access Dashboard
+    </button>
+  </form>
+
+  <!-- Admin Register Form -->
+  <form id="register-form" onsubmit="handleAdminRegister(event)" class="hidden space-y-4">
+    <p class="text-xs text-slate-400">This setup is available only while no account exists. After the first admin is created, new users must be invited by an administrator.</p>
+    <div>
+      <label for="reg-username" class="block text-xs font-semibold uppercase text-slate-400 mb-1">Admin Username</label>
+      <input type="text" id="reg-username" required placeholder="e.g. ramos_admin"
+        class="w-full px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-lg text-white" />
+    </div>
+
+    <div>
+      <label for="reg-farm" class="block text-xs font-semibold uppercase text-slate-400 mb-1">Farm Name</label>
+      <input type="text" id="reg-farm" required placeholder="R.A.I.N Smart Farm"
+        class="w-full px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-lg text-white" />
+    </div>
+
+    <div>
+      <label for="reg-password" class="block text-xs font-semibold uppercase text-slate-400 mb-1">Password</label>
+      <div class="relative flex items-center">
+        <input
+          type="password"
+          id="reg-password"
+          required
+          placeholder="••••••••"
+          class="w-full px-4 py-2.5 pr-11 bg-slate-950 border border-slate-800 rounded-lg text-white placeholder-slate-600 focus:outline-none focus:border-emerald-500 transition-colors"
+        />
+        <button
+          type="button"
+          onclick="togglePassword('reg-password', this)"
+          aria-label="Toggle password visibility"
+          class="absolute right-3 text-slate-400 hover:text-white focus:outline-none transition-colors"
+        >
+          <svg class="w-5 h-5 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <button type="submit"
+      class="w-full py-3 mt-4 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-lg transition">
+      Complete Registration
+    </button>
+  </form>
+
+  <!-- Forgot Password Form -->
+  <form id="forgot-password-form" onsubmit="handleResetPassword(event)" class="hidden space-y-4">
+    <div>
+      <label for="reset-username" class="block text-xs font-semibold uppercase text-slate-400 mb-1">Username</label>
+      <input type="text" id="reset-username" required placeholder="e.g. ramos_admin"
+        class="w-full px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-lg text-white" />
+    </div>
+
+    <div>
+      <label for="reset-recovery-code" class="block text-xs font-semibold uppercase text-slate-400 mb-1">Recovery Code</label>
+      <input type="text" id="reset-recovery-code" required placeholder="RAIN-XXXX-XXXX"
+        class="w-full px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-lg text-white font-mono uppercase" />
+    </div>
+
+    <div>
+      <label for="reset-new-password" class="block text-xs font-semibold uppercase text-slate-400 mb-1">New Password</label>
+      <div class="relative">
+        <input type="password" id="reset-new-password" required placeholder="Enter new password"
+          class="w-full px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-lg text-white pr-10" />
+        <button type="button" onclick="togglePassword('reset-new-password', this)"
+          aria-label="Toggle password visibility"
+          class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-sm">
+          👁️
+        </button>
+      </div>
+    </div>
+
+    <button type="submit" class="w-full py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-lg transition">
+      Reset Password
+    </button>
+
+    <button type="button" onclick="switchAuthTab('login')" class="w-full py-2 text-xs text-slate-400 hover:text-white">
+      Back to Sign In
+    </button>
+  </form>
+    </div>
+    </section>
+    </main>
+    <footer class="landing-footer">Designed for daily pond decisions · Catfish & Tilapia reference guidance</footer>
+    </div>
+
+  <!-- ==================== MAIN DASHBOARD SHELL ==================== -->
+  <div id="dashboard-screen" class="hidden min-h-screen flex flex-col md:flex-row">
+
+  <!-- Sidebar Navigation -->
+  <aside class="w-full md:w-64 bg-slate-900 border-b md:border-b-0 md:border-r border-slate-800 flex flex-col justify-between">
+  <div>
+  <div class="p-6 border-b border-slate-800">
+  <div class="flex items-center justify-between">
+  <div class="dashboard-brand">
+  <span class="brand-mark" aria-hidden="true">
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+  <path d="M3 9.5c2.1 0 2.1-1.6 4.2-1.6s2.1 1.6 4.2 1.6 2.1-1.6 4.2-1.6 2.1 1.6 4.2 1.6M4.5 14c1.8 0 1.8-1.3 3.6-1.3s1.8 1.3 3.6 1.3 1.8-1.3 3.6-1.3 1.8 1.3 3.6 1.3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+  </svg>
+  </span>
+  <span class="dashboard-brand-name">R.A.I.N.<small>Smart Pond</small></span>
+  </div>
+  <span id="user-role-badge" class="px-2.5 py-0.5 text-xs font-bold uppercase rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+  ADMIN
+  </span>
+  </div>
+  <p id="user-display-name" class="text-xs text-slate-400 mt-1 truncate">Loading user...</p>
+  </div>
+
+  <nav class="p-4 space-y-1" id="sidebar-nav">
+  <button onclick="showSection('overview')" data-nav="overview" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium bg-emerald-600/15 text-emerald-400 border border-emerald-500/20">
+  Dashboard Overview
+  </button>
+  <button onclick="showSection('monitoring')" data-nav="monitoring" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium text-slate-400 hover:bg-slate-800 hover:text-white">
+  Water Quality & Graphs
+  </button>
+  <button onclick="showSection('manual-entry')" data-nav="manual-entry" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium text-slate-400 hover:bg-slate-800 hover:text-white">
+  Manual Test Kit & Demo Sim
+  </button>
+  <button onclick="showSection('ponds-manage')" data-nav="ponds-manage" id="nav-admin-ponds" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium text-slate-400 hover:bg-slate-800 hover:text-white">
+  Pond & Device Management
+  </button>
+  <button onclick="showSection('staff-manage')" data-nav="staff-manage" id="nav-admin-staff" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium text-slate-400 hover:bg-slate-800 hover:text-white">
+  Staff Accounts (Mgr/Farmer)
+  </button>
+  <button onclick="showSection('references')" data-nav="references" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium text-slate-400 hover:bg-slate-800 hover:text-white">
+  Fish Reference Database
+  </button>
+  <button onclick="showSection('notifications')" data-nav="notifications" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium text-slate-400 hover:bg-slate-800 hover:text-white flex items-center justify-between">
+  <span>Alerts & Notifications</span>
+  <span id="notif-count" class="px-2 py-0.5 text-xs bg-red-500/20 text-red-400 rounded-full">0</span>
+  </button>
+  </nav>
+  </div>
+
+  <div class="p-4 border-t border-slate-800">
+  <button onclick="logout()" class="w-full py-2 px-3 bg-slate-800 hover:bg-red-950/60 hover:text-red-400 text-slate-300 text-sm font-medium rounded-lg transition">
+  Sign Out
+  </button>
+  </div>
+  </aside>
+
+  <!-- Main Workspace Area -->
+  <main class="flex-1 p-6 md:p-8 overflow-y-auto space-y-8">
+  <div id="dashboard-error" role="alert" class="hidden p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-300 text-sm"></div>
+
+  <!-- SECTION 1: DASHBOARD OVERVIEW & POND HEALTH OVERVIEW -->
+  <section id="sec-overview" class="space-y-6">
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+  <div>
+  <h2 class="text-2xl font-bold text-white">Dashboard Overview</h2>
+  <p class="text-sm text-slate-400">Real-time pond safety classification & parameter monitoring</p>
+  </div>
+  <button onclick="refreshAllData()" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-sm font-medium rounded-lg border border-slate-700">
+  Refresh Readings
+  </button>
+  </div>
+
+  <!-- Farm setup state is kept separate from registered sensor ponds. -->
+  <section class="bg-slate-900 border border-slate-800 rounded-xl p-5 md:p-6 space-y-5" aria-labelledby="farm-setup-title">
+  <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+  <div>
+  <div class="flex items-center gap-2 mb-2">
+  <span id="farm-setup-mode" class="px-2.5 py-1 rounded-full text-xs font-bold uppercase bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">1-Pond Plan</span>
+  <span id="farm-setup-count" class="text-xs text-slate-400">1 pond</span>
+  </div>
+  <h3 id="farm-setup-title" class="text-lg font-bold text-white">Choose your fish and pond setup</h3>
+  <p class="text-sm text-slate-400 mt-1">Select a species to activate pond-specific reference guidance. This plan is saved in this browser and is separate from ponds registered for live monitoring.</p>
+  </div>
+  <button id="farm-setup-toggle" type="button" aria-expanded="false" aria-controls="farm-setup-config"
+    onclick="toggleFarmSetupConfig()" class="shrink-0 px-4 py-2 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-sm font-semibold text-white">
+  Change Pond Configuration
+  </button>
+  </div>
+  <div id="farm-setup-error" role="alert" class="hidden p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-300 text-sm"></div>
+  <div id="farm-setup-ponds" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
+
+  <div id="farm-setup-config" class="hidden p-4 rounded-lg border border-slate-700 bg-slate-950/50 space-y-3">
+  <div>
+  <h4 class="text-sm font-bold text-white">Manage your pond configuration</h4>
+  <p class="text-xs text-slate-400 mt-1">Pond 1 and its selected species are preserved when you add ponds.</p>
+  </div>
+  <form onsubmit="applyFarmPondCount(event)" class="flex flex-col sm:flex-row sm:items-end gap-3">
+  <div class="w-full sm:max-w-xs">
+  <label for="farm-setup-pond-count" class="block text-xs font-semibold uppercase text-slate-400 mb-1">Number of ponds (1–20)</label>
+  <input id="farm-setup-pond-count" type="number" min="1" max="20" step="1" value="2" required
+    class="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-sm text-white" />
+  </div>
+  <button type="submit" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-lg text-sm">Apply Pond Count</button>
+  <button id="add-farm-pond" type="button" onclick="addFarmPond()" class="hidden px-4 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white font-semibold rounded-lg text-sm">+ Add Another Pond</button>
+  </form>
+  <p class="text-xs text-slate-400">Reducing the pond count removes the extra setup records. Switching to one pond asks for confirmation first.</p>
+  </div>
+
+  <div id="active-pond-dashboard" class="hidden border-t border-slate-800 pt-5" aria-live="polite">
+  <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+  <div>
+  <span class="text-xs font-bold uppercase tracking-wider text-emerald-400">Active Pond Dashboard</span>
+  <h4 id="active-pond-heading" class="text-lg font-bold text-white mt-1"></h4>
+  <p id="active-pond-description" class="text-sm text-slate-400 mt-1"></p>
+  </div>
+  <span class="text-xs text-slate-400">Species reference guidance</span>
+  </div>
+  <div id="active-pond-reference-list" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 mt-4"></div>
+  <p id="active-pond-no-references" class="hidden text-sm text-amber-300 mt-3">No reference ranges are available for this species yet. The pond selection is saved, but species-specific guidance is not active.</p>
+  </div>
+  </section>
+
+  <!-- KPI Summary Cards -->
+  <div class="grid grid-cols-2 lg:grid-cols-5 gap-4">
+  <div class="bg-slate-900 border border-slate-800 p-4 rounded-xl">
+  <p class="text-xs uppercase font-semibold text-slate-400">Registered Ponds</p>
+  <p id="kpi-total" class="text-3xl font-bold text-white mt-1">0</p>
+  </div>
+  <div class="bg-slate-900 border border-emerald-500/30 p-4 rounded-xl">
+  <p class="text-xs uppercase font-semibold text-emerald-400">SAFE Ponds</p>
+  <p id="kpi-safe" class="text-3xl font-bold text-emerald-400 mt-1">0</p>
+  </div>
+  <div class="bg-slate-900 border border-amber-500/30 p-4 rounded-xl">
+  <p class="text-xs uppercase font-semibold text-amber-400">ALERT Ponds</p>
+  <p id="kpi-alert" class="text-3xl font-bold text-amber-400 mt-1">0</p>
+  </div>
+  <div class="bg-slate-900 border border-red-500/30 p-4 rounded-xl">
+  <p class="text-xs uppercase font-semibold text-red-400">ENDANGERED</p>
+  <p id="kpi-endangered" class="text-3xl font-bold text-red-400 mt-1">0</p>
+  </div>
+  <div class="bg-slate-900 border border-slate-700 p-4 rounded-xl">
+  <p class="text-xs uppercase font-semibold text-slate-400">Data Unavailable</p>
+  <p id="kpi-unavailable" class="text-3xl font-bold text-slate-300 mt-1">-</p>
+  </div>
+  </div>
+
+  <!-- POND HEALTH OVERVIEW TABLE -->
+  <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+  <div class="px-6 py-4 border-b border-slate-800 flex items-center justify-between">
+  <h3 class="font-bold text-white tracking-wide uppercase text-sm">Pond Health Overview</h3>
+  <span class="text-xs text-slate-400">Click "Inspect" to view live parameter cards & recommendations</span>
+  </div>
+  <div class="overflow-x-auto">
+  <table class="w-full text-left border-collapse">
+  <thead>
+  <tr class="bg-slate-950/60 text-slate-400 text-xs uppercase border-b border-slate-800">
+  <th class="py-3 px-6">Pond ID</th>
+  <th class="py-3 px-6">Pond Name</th>
+  <th class="py-3 px-6">Fish Species</th>
+  <th class="py-3 px-6">Safety Status</th>
+  <th class="py-3 px-6 text-right">Action</th>
+  </tr>
+  </thead>
+  <tbody id="pond-health-table-body" class="divide-y divide-slate-800 text-sm">
+  <tr><td colspan="5" class="py-6 text-center text-slate-500">No ponds registered yet.</td></tr>
+  </tbody>
+  </table>
+  </div>
+  </div>
+  </section>
+
+  <!-- SECTION 2: WATER QUALITY MONITORING, ASSESSMENT & GRAPHS -->
+  <section id="sec-monitoring" class="hidden space-y-6">
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+  <div>
+  <h2 class="text-2xl font-bold text-white">Water Quality Monitoring & Graphs</h2>
+  <p class="text-sm text-slate-400">Live sensor readings, manual test kit values, and species-specific assessment</p>
+  </div>
+  <div class="flex items-center gap-3">
+  <label class="text-xs font-semibold uppercase text-slate-400">Select Pond:</label>
+  <select id="monitor-pond-select" onchange="loadPondDetails()" class="px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-sm text-white">
+  </select>
+  </div>
+  </div>
+
+  <!-- Intelligent Safety Assessment Banner -->
+  <div id="assessment-banner" class="p-5 rounded-xl border bg-slate-900 border-slate-800">
+  <div class="flex items-center justify-between mb-2">
+  <span class="text-xs font-bold uppercase tracking-wider text-slate-400">Intelligent Pond Safety Assessment</span>
+  <span id="assessment-status-pill" class="px-3 py-1 rounded-full text-xs font-bold bg-slate-800 text-slate-300">DATA UNAVAILABLE</span>
+  </div>
+  <p id="assessment-problem" class="text-base font-semibold text-white">Select or register a pond to inspect readings.</p>
+  <p id="assessment-effect" class="text-sm text-slate-400 mt-1"></p>
+  <div id="assessment-solution-box" class="hidden mt-3 p-3 rounded-lg bg-slate-950 border border-slate-800">
+  <span class="text-xs font-bold uppercase text-emerald-400 block mb-1">Recommended Action:</span>
+  <p id="assessment-solution" class="text-sm text-slate-200"></p>
+  </div>
+  </div>
+
+  <!-- Parameter Cards Grid -->
+  <div>
+  <h3 class="text-sm font-bold uppercase text-slate-400 mb-3">Monitored Parameters</h3>
+  <div id="parameter-cards-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+  <!-- Populated dynamically -->
+  </div>
+  </div>
+
+  <!-- Interactive Chart Panel -->
+  <div class="bg-slate-900 border border-slate-800 rounded-xl p-6">
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
+  <div>
+  <h3 class="font-bold text-white">Water Quality Graph</h3>
+  <p class="text-xs text-slate-400">View parameter trends over time or compare two parameters</p>
+  </div>
+  <div class="flex flex-wrap gap-2">
+  <select id="chart-mode-select" onchange="updateChartMode()" aria-label="Graph mode" class="px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-xs text-white">
+  <option value="time">Parameter vs Time</option>
+  <option value="comparison">Parameter vs Parameter</option>
+  </select>
+  <div id="chart-time-controls" class="flex flex-wrap gap-2">
+  <select id="chart-param-select" onchange="loadParameterChart()" class="px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-xs text-white">
+  <option value="Temperature">Temperature (°C)</option>
+  <option value="pH">pH</option>
+  <option value="Conductivity">Conductivity (µS/cm)</option>
+  <option value="Turbidity">Turbidity (sensor index)</option>
+  <option value="Ammonia, total">Ammonia, total (mg/L)</option>
+  <option value="Dissolved oxygen">Dissolved oxygen (mg/L)</option>
+  </select>
+  <select id="chart-timeframe-select" onchange="loadParameterChart()" class="px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-xs text-white">
+  <option value="24h">Last 24 Hours</option>
+  <option value="7d">Last 7 Days</option>
+  <option value="30d">Last 30 Days</option>
+  </select>
+  </div>
+  <div id="chart-comparison-controls" class="hidden flex flex-wrap gap-2">
+  <label class="sr-only" for="chart-x-param-select">X-axis parameter</label>
+  <select id="chart-x-param-select" onchange="loadParameterChart()" aria-label="X-axis parameter" class="px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-xs text-white">
+  <option value="Temperature">Temperature (°C)</option>
+  <option value="pH">pH</option>
+  <option value="Conductivity">Conductivity (µS/cm)</option>
+  <option value="Turbidity">Turbidity (sensor index)</option>
+  <option value="Ammonia, total">Ammonia, total (mg/L)</option>
+  <option value="Dissolved oxygen">Dissolved oxygen (mg/L)</option>
+  </select>
+  <label class="sr-only" for="chart-y-param-select">Y-axis parameter</label>
+  <select id="chart-y-param-select" onchange="loadParameterChart()" aria-label="Y-axis parameter" class="px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-xs text-white">
+  <option value="Temperature">Temperature (°C)</option>
+  <option value="pH" selected>pH</option>
+  <option value="Conductivity">Conductivity (µS/cm)</option>
+  <option value="Turbidity">Turbidity (sensor index)</option>
+  <option value="Ammonia, total">Ammonia, total (mg/L)</option>
+  <option value="Dissolved oxygen">Dissolved oxygen (mg/L)</option>
+  </select>
+  <select id="chart-comparison-timeframe-select" onchange="loadParameterChart()" aria-label="Comparison timeframe" class="px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-xs text-white">
+  <option value="24h">Last 24 Hours</option>
+  <option value="7d">Last 7 Days</option>
+  <option value="30d">Last 30 Days</option>
+  </select>
+  </div>
+  </div>
+  <div class="h-72">
+  <canvas id="wqChart"></canvas>
+  </div>
+  <p id="chart-empty-message" class="hidden text-sm text-slate-400 mt-3" role="status"></p>
+  </div>
+  </section>
+
+  <!-- SECTION 3: MANUAL TEST KIT ENTRY & DEMO SENSOR SIMULATOR -->
+  <section id="sec-manual-entry" class="hidden space-y-6">
+  <div>
+  <h2 class="text-2xl font-bold text-white">Manual Test Kit Entry & Sensor Simulation</h2>
+  <p class="text-sm text-slate-400">Record Ammonia & optional Dissolved Oxygen test kit results, or simulate sensor packets (labeled DEMO DATA)</p>
+  </div>
+
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+  <!-- Manual Test Kit Form -->
+  <div class="bg-slate-900 border border-slate-800 rounded-xl p-6">
+  <h3 class="font-bold text-white mb-1">Manual Water Test Kit Entry</h3>
+  <p class="text-xs text-slate-400 mb-4">Dissolved Oxygen is optional — only enter if tested with a kit.</p>
+  <form onsubmit="submitManualEntry(event)" class="space-y-4">
+  <div>
+  <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Target Pond</label>
+  <select id="manual-pond-id" required class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-white"></select>
+  </div>
+  <div>
+  <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Ammonia, total (mg/L)</label>
+  <input type="number" step="0.01" id="manual-ammonia" placeholder="e.g., 0.25"
+  class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-white" />
+  </div>
+  <div>
+  <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Dissolved Oxygen (mg/L) — Optional</label>
+  <input type="number" step="0.1" id="manual-do" placeholder="Leave blank if not tested with kit"
+  class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-white" />
+  </div>
+  <button type="submit" class="w-full py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-lg text-sm">
+  Save Test Kit Readings
+  </button>
+  </form>
+  </div>
+
+  <!-- Hardware Sensor Demo Simulator -->
+  <div class="bg-slate-900 border border-amber-500/30 rounded-xl p-6">
+  <div class="flex items-center justify-between mb-1">
+  <h3 class="font-bold text-white">Hardware Sensor Simulator</h3>
+  <span class="px-2 py-0.5 text-xs font-bold bg-amber-500/20 text-amber-300 rounded">DEMO DATA</span>
+  </div>
+  <p class="text-xs text-slate-400 mb-4">Simulates ESP32/ESP8266 sensor transmission until physical probes are connected.</p>
+  <form id="demo-sensor-form" onsubmit="submitDemoSensorPacket(event)" class="space-y-3">
+  <div class="grid grid-cols-2 gap-3">
+  <div>
+  <label for="sim-sys-code" class="block text-xs font-semibold uppercase text-slate-400 mb-1">ESP Device ID</label>
+  <input type="text" id="sim-sys-code" required aria-invalid="false" aria-describedby="sim-sys-code-error" placeholder="AA:BB:CC:12:34:56 or 1A2B3C4D"
+  class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-white" />
+  <p id="sim-sys-code-error" class="hidden mt-1 text-xs text-red-600" role="alert"></p>
+  </div>
+  <div>
+  <label for="sim-api-key" class="block text-xs font-semibold uppercase text-slate-400 mb-1">Device key</label>
+  <input type="password" id="sim-api-key" required autocomplete="off" placeholder="Paste the device key"
+  class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-white" />
+  </div>
+  </div>
+  <div class="grid grid-cols-2 gap-3">
+  <div>
+  <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Temperature (°C)</label>
+  <input type="number" step="0.1" id="sim-temp" value="28.5" required
+  class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-white" />
+  </div>
+  <div>
+  <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">pH (no unit)</label>
+  <input type="number" step="0.1" id="sim-ph" value="7.2" required
+  class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-white" />
+  </div>
+  </div>
+  <div class="grid grid-cols-2 gap-3">
+  <div>
+  <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Conductivity (µS/cm)</label>
+  <input type="number" step="1" id="sim-cond" value="420"
+  class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-white" />
+  </div>
+  <div>
+  <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Turbidity (sensor index)</label>
+  <input type="number" step="1" id="sim-turb" value="18"
+  class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-white" />
+  </div>
+  </div>
+  <button type="submit" class="w-full py-2.5 bg-amber-600 hover:bg-amber-500 text-white font-semibold rounded-lg text-sm">
+  Send Demo Sensor Packet
+  </button>
+  </form>
+  </div>
+  </div>
+  </div>
+  </section>
+
+  <!-- SECTION 4: POND & DEVICE MANAGEMENT -->
+  <section id="sec-ponds-manage" class="hidden space-y-6">
+  <div>
+  <h2 class="text-2xl font-bold text-white">Pond & Device Management</h2>
+  <p class="text-sm text-slate-400">Pair your device to one of your ponds, review its status, or remove it.</p>
+  </div>
+
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+  <div class="bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-4">
+  <h3 class="font-bold text-white">Add device</h3>
+  <form id="device-pair-form" onsubmit="handlePairDevice(event)" class="space-y-3">
+  <div>
+  <label for="pair-device-id" class="block text-xs font-semibold uppercase text-slate-400 mb-1">Device ID</label>
+  <input id="pair-device-id" name="device_id" required autocomplete="off" placeholder="RAIN-A1B2C3"
+  class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-white" />
+  </div>
+  <div>
+  <label for="pairing-code" class="block text-xs font-semibold uppercase text-slate-400 mb-1">Pairing code</label>
+  <input id="pairing-code" name="pairing_code" required autocomplete="off" placeholder="ABCD-EFGH-JKLM-NPQR"
+  class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-white" />
+  </div>
+  <div>
+  <label for="device-pond-id" class="block text-xs font-semibold uppercase text-slate-400 mb-1">Pond</label>
+  <select id="device-pond-id" name="pond_id" required
+  class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-white">
+  <option value="">Loading ponds...</option>
+  </select>
+  </div>
+  <button type="submit" class="w-full py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-lg text-sm">
+  Pair device
+  </button>
+  </form>
+  <p id="device-feedback" class="hidden text-sm" role="status"></p>
+  </div>
+
+  <div class="bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-4">
+  <h3 class="font-bold text-white">Your devices</h3>
+  <div id="devices-list" class="space-y-3 text-sm">
+  <p class="text-slate-500">Loading devices...</p>
+  </div>
+  </div>
+  </div>
+
+  <div id="admin-device-panel" class="hidden bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-4">
+  <h3 class="font-bold text-white">Provision device (admin)</h3>
+  <p class="text-sm text-slate-400">The device key and pairing code are shown only once. Store or print them securely.</p>
+  <form id="device-create-form" onsubmit="handleCreateDevices(event)" class="flex flex-col sm:flex-row gap-3">
+  <div>
+  <label for="device-create-count" class="block text-xs font-semibold uppercase text-slate-400 mb-1">Number of devices</label>
+  <input id="device-create-count" type="number" min="1" max="10" value="1" required
+  class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-white" />
+  </div>
+  <button type="submit" class="self-end px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-lg text-sm">
+  Create device credentials
+  </button>
+  </form>
+  <div id="device-credentials" class="hidden rounded-lg border border-amber-500/30 bg-amber-500/10 p-4">
+  <p class="text-xs font-bold uppercase text-amber-300 mb-2">Save these credentials now</p>
+  <pre id="device-credentials-output" class="whitespace-pre-wrap break-all text-sm text-white"></pre>
+  <button type="button" onclick="hideDeviceCredentials()" class="mt-3 text-xs font-semibold text-amber-200 underline">Hide credentials</button>
+  </div>
+  </div>
+
+  <div id="admin-existing-management">
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+  <!-- Register Monitoring System ID -->
+  <div class="bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-4">
+  <h3 class="font-bold text-white">1. Register Monitoring System ID</h3>
+  <form id="system-register-form" onsubmit="handleRegisterSystem(event)" class="space-y-3">
+  <div>
+  <label for="new-sys-code" class="block text-xs font-semibold uppercase text-slate-400 mb-1">ESP Hardware Device ID</label>
+  <input type="text" id="new-sys-code" required aria-invalid="false" aria-describedby="new-sys-code-error" placeholder="AA:BB:CC:12:34:56 or 1A2B3C4D"
+  class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-white" />
+  <p id="new-sys-code-error" class="hidden mt-1 text-xs text-red-600" role="alert"></p>
+  </div>
+  <div>
+  <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Monitoring Frequency</label>
+  <select id="new-sys-freq" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-white">
+  <option value="Per minute">Per minute</option>
+  <option value="Per hour" selected>Per hour</option>
+  <option value="Per day">Per day</option>
+  </select>
+  </div>
+  <button type="submit" class="w-full py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-lg text-sm">
+  Generate System ID & API Key
+  </button>
+  </form>
+  <div class="pt-2 border-t border-slate-800">
+  <h4 class="text-xs font-bold uppercase text-slate-400 mb-2">Registered Systems (Copy API Key for Sensor)</h4>
+  <div id="systems-list" class="space-y-2 text-xs"></div>
+  </div>
+  </div>
+
+  <!-- Register New Pond -->
+  <div class="bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-4">
+  <h3 class="font-bold text-white">2. Register Fish Pond</h3>
+  <form onsubmit="handleRegisterPond(event)" class="space-y-3">
+  <div class="grid grid-cols-2 gap-3">
+  <div>
+  <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Unique Pond ID</label>
+  <input type="text" id="new-pond-code" required placeholder="POND-001"
+  class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-white" />
+  </div>
+  <div>
+  <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Pond Name</label>
+  <input type="text" id="new-pond-name" required placeholder="North Catfish Pond"
+  class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-white" />
+  </div>
+  </div>
+  <div class="grid grid-cols-2 gap-3">
+  <div>
+  <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Fish Species</label>
+  <select id="new-pond-species" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-white">
+  <option value="Catfish">Catfish</option>
+  <option value="Tilapia">Tilapia</option>
+  </select>
+  </div>
+  <div>
+  <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Link Monitoring System</label>
+  <select id="new-pond-system" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-white">
+  <option value="">-- None Yet --</option>
+  </select>
+  </div>
+  </div>
+  <div class="grid grid-cols-2 gap-3">
+  <div>
+  <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Assign Manager</label>
+  <select id="new-pond-manager" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-white">
+  <option value="">-- Unassigned --</option>
+  </select>
+  </div>
+  <div>
+  <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Assign Farmer</label>
+  <select id="new-pond-farmer" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-white">
+  <option value="">-- Unassigned --</option>
+  </select>
+  </div>
+  </div>
+  <button type="submit" class="w-full py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-lg text-sm">
+  Register Pond
+  </button>
+  </form>
+  </div>
+  </div>
+  </div>
+  </section>
+
+  <!-- SECTION 5: ADMIN STAFF MANAGEMENT -->
+  <section id="sec-staff-manage" class="hidden space-y-6">
+  <div>
+  <h2 class="text-2xl font-bold text-white">Manager & Farmer Account Management</h2>
+  <p class="text-sm text-slate-400">Create authorized accounts for your farm managers and pond farmers</p>
+  </div>
+
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+  <div class="bg-slate-900 border border-slate-800 rounded-xl p-6">
+  <h3 class="font-bold text-white mb-4">Create Staff Account</h3>
+  <form onsubmit="handleCreateStaff(event)" class="space-y-4">
+  <div>
+  <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Full Name</label>
+  <input type="text" id="staff-name" required placeholder="John Doe"
+  class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-white" />
+  </div>
+  <div>
+  <div>
+  <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Staff Username</label>
+  <input type="text" id="staff-username" required placeholder="e.g. manager_john"
+  class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-white" />
+  </div>
+  <div>
+  <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Assigned Password</label>
+  <input type="password" id="staff-password" required placeholder="Temporary password"
+  class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-white" />
+  </div>
+  <div>
+  <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Role</label>
+  <select id="staff-role" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-white">
+  <option value="manager">Manager</option>
+  <option value="farmer">Farmer</option>
+  </select>
+  </div>
+  <button type="submit" class="w-full py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-lg text-sm">
+  Create Account
+  </button>
+  </form>
+  </div>
+
+  <div class="bg-slate-900 border border-slate-800 rounded-xl p-6">
+  <h3 class="font-bold text-white mb-4">Authorized Farm Staff</h3>
+  <div id="staff-list" class="space-y-3 text-sm"></div>
+  </div>
+  </div>
+  </section>
+
+  <!-- SECTION 6: FISH REFERENCE DATABASE -->
+  <section id="sec-references" class="hidden space-y-6">
+  <div>
+  <h2 class="text-2xl font-bold text-white">Fish Species Water Quality Reference Database</h2>
+  <p class="text-sm text-slate-400">Scientific reference thresholds for Catfish & Tilapia</p>
+  </div>
+  <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+  <div class="overflow-x-auto">
+  <table class="w-full text-left border-collapse text-sm">
+  <thead>
+  <tr class="bg-slate-950 text-slate-400 text-xs uppercase border-b border-slate-800">
+  <th class="py-3 px-4">Species</th>
+  <th class="py-3 px-4">Parameter</th>
+  <th class="py-3 px-4">Input Source</th>
+  <th class="py-3 px-4">Optimal Range</th>
+  <th class="py-3 px-4">Acceptable Range</th>
+  <th class="py-3 px-4">Critical Limits</th>
+  </tr>
+  </thead>
+  <tbody id="reference-table-body" class="divide-y divide-slate-800"></tbody>
+  </table>
+  </div>
+  </div>
+  </section>
+
+  <!-- SECTION 7: NOTIFICATIONS -->
+  <section id="sec-notifications" class="hidden space-y-6">
+  <div>
+  <h2 class="text-2xl font-bold text-white">Alerts & Notifications</h2>
+  <p class="text-sm text-slate-400">Automatic alerts generated when ponds enter ALERT or ENDANGERED conditions</p>
+  </div>
+  <div id="notifications-list" class="space-y-3"></div>
+  </section>
+
+  </main>
+  </div>
+  <script src="pond-setup.js"></script>
+  <script src="app.js"></script>
+  </body>
+  </html>

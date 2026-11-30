@@ -1,0 +1,268 @@
+import hashlib
+import hmac
+import secrets
+from datetime import datetime, timedelta, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, Field
+from sqlalchemy import or_, select
+from sqlalchemy.orm import Session
+
+from app.core.database import get_db
+from app.core.security import get_current_user, require_admin
+from app.models.devices import Device, PairingAttempt
+from app.models.pond import Farm, Pond
+from app.models.user import User
+from app.services.assessment_engine import evaluate_pond_health
+
+router = APIRouter(prefix="/api/devices", tags=["Device Pairing"])
+
+PAIRING_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+PAIRING_WINDOW = timedelta(minutes=15)
+PAIRING_ATTEMPT_LIMIT = 5
+
+
+class DeviceBatchCreate(BaseModel):
+    count: int = Field(default=1, ge=1, le=10)
+
+
+class DevicePairRequest(BaseModel):
+    device_id: str = Field(min_length=1, max_length=32)
+    pairing_code: str = Field(min_length=1, max_length=32)
+    pond_id: int
+
+
+def _hash_secret(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _new_pairing_code() -> str:
+    chars = "".join(secrets.choice(PAIRING_ALPHABET) for _ in range(16))
+    return "-".join(chars[index:index + 4] for index in range(0, 16, 4))
+
+
+def _normalize_pairing_code(value: str) -> str:
+    return "".join(char for char in value.upper() if char.isalnum())
+
+
+def _admin_owns_farm(db: Session, user: User, farm_id: int) -> bool:
+    return user.role == "admin" and (
+        user.farm_id == farm_id
+        or db.query(Farm.id).filter(Farm.id == farm_id, Farm.admin_id == user.id).first() is not None
+    )
+
+
+def _user_can_manage_pond(db: Session, user: User, pond: Pond) -> bool:
+    if _admin_owns_farm(db, user, pond.farm_id):
+        return True
+    if user.farm_id is not None and user.farm_id != pond.farm_id:
+        return False
+    if user.role == "farmer":
+        return pond.farmer_id == user.id
+    if user.role == "manager":
+        return pond.manager_id == user.id
+    return False
+
+
+def _device_result(device: Device) -> dict:
+    return {
+        "device_id": device.device_id,
+        "status": device.status,
+        "pond_id": device.pond_id,
+        "farm_id": device.farm_id,
+        "paired_at": device.paired_at,
+        "last_seen_at": device.last_seen_at,
+    }
+
+
+@router.post("/", status_code=status.HTTP_201_CREATED)
+def create_devices(
+    payload: DeviceBatchCreate,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    created = []
+    for _ in range(payload.count):
+        while True:
+            device_id = f"RAIN-{secrets.token_hex(3).upper()}"
+            if db.query(Device.device_id).filter(Device.device_id == device_id).first() is None:
+                break
+
+        device_key = secrets.token_urlsafe(32)
+        pairing_code = _new_pairing_code()
+        db.add(Device(
+            device_id=device_id,
+            device_key_hash=_hash_secret(device_key),
+            pairing_code_hash=_hash_secret(_normalize_pairing_code(pairing_code)),
+            status="unpaired",
+            created_by=admin.id,
+        ))
+        created.append({
+            "device_id": device_id,
+            "device_key": device_key,
+            "pairing_code": pairing_code,
+        })
+
+    db.commit()
+    return {"devices": created}
+
+
+@router.get("/")
+def list_devices(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if current_user.role == "admin":
+        ownership_filters = [Device.created_by == current_user.id]
+        if current_user.farm_id is not None:
+            ownership_filters.append(Device.farm_id == current_user.farm_id)
+        devices = db.query(Device).filter(
+            or_(*ownership_filters)
+        ).order_by(Device.created_at.desc()).all()
+    elif current_user.role in {"farmer", "manager"}:
+        assignment_column = Pond.farmer_id if current_user.role == "farmer" else Pond.manager_id
+        pond_filters = [assignment_column == current_user.id]
+        if current_user.farm_id is not None:
+            pond_filters.append(Pond.farm_id == current_user.farm_id)
+        accessible_ponds = select(Pond.id).where(*pond_filters)
+        devices = db.query(Device).filter(
+            Device.status == "paired",
+            Device.pond_id.in_(accessible_ponds),
+        ).order_by(Device.created_at.desc()).all()
+    else:
+        devices = []
+
+    pond_ids = {device.pond_id for device in devices if device.pond_id is not None}
+    ponds = {
+        pond.id: pond
+        for pond in db.query(Pond).filter(Pond.id.in_(pond_ids)).all()
+    } if pond_ids else {}
+    return [
+        {
+            **_device_result(device),
+            "pond_name": ponds[device.pond_id].name if device.pond_id in ponds else None,
+            "pond_code": ponds[device.pond_id].pond_id_code if device.pond_id in ponds else None,
+            "pairing_code_available": device.pairing_code_hash is not None,
+            "can_issue_pairing_code": current_user.role == "admin" and device.created_by == current_user.id,
+        }
+        for device in devices
+    ]
+
+
+@router.post("/pair")
+def pair_device(
+    payload: DevicePairRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    pond = db.query(Pond).filter(Pond.id == payload.pond_id).first()
+    if pond is None or not _user_can_manage_pond(db, current_user, pond):
+        raise HTTPException(status_code=404, detail="Pond not found or unavailable.")
+
+    now = datetime.now(timezone.utc)
+    window_start = now - PAIRING_WINDOW
+    db.query(User.id).filter(User.id == current_user.id).with_for_update().first()
+    db.query(PairingAttempt).filter(
+        PairingAttempt.user_id == current_user.id,
+        PairingAttempt.attempted_at < now - timedelta(days=1),
+    ).delete(synchronize_session=False)
+    recent_attempts = db.query(PairingAttempt).filter(
+        PairingAttempt.user_id == current_user.id,
+        PairingAttempt.attempted_at >= window_start,
+    ).count()
+    if recent_attempts >= PAIRING_ATTEMPT_LIMIT:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many incorrect pairing attempts. Try again in 15 minutes.",
+        )
+
+    device_id = payload.device_id.strip().upper()
+    device = db.query(Device).filter(Device.device_id == device_id).with_for_update().first()
+    if device is not None and device.status == "paired":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Device is already paired.")
+    if device is not None and device.status == "revoked":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid device ID or pairing code.")
+
+    submitted_code_hash = _hash_secret(_normalize_pairing_code(payload.pairing_code))
+    valid_code = (
+        device is not None
+        and device.pairing_code_hash is not None
+        and hmac.compare_digest(submitted_code_hash, device.pairing_code_hash)
+    )
+    if not valid_code:
+        db.add(PairingAttempt(user_id=current_user.id, attempted_at=now))
+        db.commit()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid device ID or pairing code.")
+
+    result = db.query(Device).filter(
+        Device.device_id == device.device_id,
+        Device.status == "unpaired",
+        Device.pairing_code_hash == device.pairing_code_hash,
+    ).update({
+        Device.status: "paired",
+        Device.pond_id: pond.id,
+        Device.farm_id: pond.farm_id,
+        Device.paired_by: current_user.id,
+        Device.paired_at: now,
+        Device.pairing_code_hash: None,
+    }, synchronize_session=False)
+    if result != 1:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Device is already paired.")
+
+    db.commit()
+    device = db.query(Device).filter(Device.device_id == device.device_id).first()
+    evaluate_pond_health(pond, db)
+    db.refresh(device)
+    return _device_result(device)
+
+
+@router.delete("/{device_id}")
+def unpair_device(
+    device_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    device = db.query(Device).filter(Device.device_id == device_id.strip().upper()).with_for_update().first()
+    if device is None or device.status != "paired" or device.pond_id is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Paired device not found.")
+
+    pond = db.query(Pond).filter(Pond.id == device.pond_id).first()
+    admin_can_manage = current_user.role == "admin" and (
+        device.created_by == current_user.id
+        or (pond is not None and _admin_owns_farm(db, current_user, pond.farm_id))
+    )
+    if pond is None or (
+        not admin_can_manage and not _user_can_manage_pond(db, current_user, pond)
+    ):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Paired device not found.")
+
+    device.status = "unpaired"
+    device.pond_id = None
+    device.farm_id = None
+    device.paired_by = None
+    device.paired_at = None
+    device.pairing_code_hash = None
+    db.commit()
+    evaluate_pond_health(pond, db)
+    return {"message": "Device removed from pond. An administrator must issue a new pairing code before it can be paired again."}
+
+
+@router.post("/{device_id}/pairing-code")
+def issue_pairing_code(
+    device_id: str,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    device = db.query(Device).filter(Device.device_id == device_id.strip().upper()).with_for_update().first()
+    if (
+        device is None
+        or device.created_by != admin.id
+        or device.status != "unpaired"
+    ):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unpaired device not found.")
+
+    pairing_code = _new_pairing_code()
+    device.pairing_code_hash = _hash_secret(_normalize_pairing_code(pairing_code))
+    db.commit()
+    return {"device_id": device.device_id, "pairing_code": pairing_code}
