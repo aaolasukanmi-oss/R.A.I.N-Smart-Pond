@@ -865,54 +865,13 @@
   </button>
   </div>
 
-  <!-- Farm setup state is kept separate from registered sensor ponds. -->
   <section class="bg-slate-900 border border-slate-800 rounded-xl p-5 md:p-6 space-y-5" aria-labelledby="farm-setup-title">
-  <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
   <div>
-  <div class="flex items-center gap-2 mb-2">
-  <span id="farm-setup-mode" class="px-2.5 py-1 rounded-full text-xs font-bold uppercase bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">1-Pond Plan</span>
-  <span id="farm-setup-count" class="text-xs text-slate-400">1 pond</span>
-  </div>
-  <h3 id="farm-setup-title" class="text-lg font-bold text-white">Choose your fish and pond setup</h3>
-  <p class="text-sm text-slate-400 mt-1">Select a species to activate pond-specific reference guidance. This plan is saved in this browser and is separate from ponds registered for live monitoring.</p>
-  </div>
-  <button id="farm-setup-toggle" type="button" aria-expanded="false" aria-controls="farm-setup-config"
-    onclick="toggleFarmSetupConfig()" class="shrink-0 px-4 py-2 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-sm font-semibold text-white">
-  Change Pond Configuration
-  </button>
+  <h3 id="farm-setup-title" class="text-lg font-bold text-white">Registered pond species</h3>
+  <p class="text-sm text-slate-400 mt-1">Species is saved with each pond in the database, so readings use the same profile on every device. Farm admins can update a pond's species below.</p>
   </div>
   <div id="farm-setup-error" role="alert" class="hidden p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-300 text-sm"></div>
   <div id="farm-setup-ponds" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
-
-  <div id="farm-setup-config" class="hidden p-4 rounded-lg border border-slate-700 bg-slate-950/50 space-y-3">
-  <div>
-  <h4 class="text-sm font-bold text-white">Manage your pond configuration</h4>
-  <p class="text-xs text-slate-400 mt-1">Pond 1 and its selected species are preserved when you add ponds.</p>
-  </div>
-  <form onsubmit="applyFarmPondCount(event)" class="flex flex-col sm:flex-row sm:items-end gap-3">
-  <div class="w-full sm:max-w-xs">
-  <label for="farm-setup-pond-count" class="block text-xs font-semibold uppercase text-slate-400 mb-1">Number of ponds (1–20)</label>
-  <input id="farm-setup-pond-count" type="number" min="1" max="20" step="1" value="2" required
-    class="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-sm text-white" />
-  </div>
-  <button type="submit" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-lg text-sm">Apply Pond Count</button>
-  <button id="add-farm-pond" type="button" onclick="addFarmPond()" class="hidden px-4 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white font-semibold rounded-lg text-sm">+ Add Another Pond</button>
-  </form>
-  <p class="text-xs text-slate-400">Reducing the pond count removes the extra setup records. Switching to one pond asks for confirmation first.</p>
-  </div>
-
-  <div id="active-pond-dashboard" class="hidden border-t border-slate-800 pt-5" aria-live="polite">
-  <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
-  <div>
-  <span class="text-xs font-bold uppercase tracking-wider text-emerald-400">Active Pond Dashboard</span>
-  <h4 id="active-pond-heading" class="text-lg font-bold text-white mt-1"></h4>
-  <p id="active-pond-description" class="text-sm text-slate-400 mt-1"></p>
-  </div>
-  <span class="text-xs text-slate-400">Species reference guidance</span>
-  </div>
-  <div id="active-pond-reference-list" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 mt-4"></div>
-  <p id="active-pond-no-references" class="hidden text-sm text-amber-300 mt-3">No reference ranges are available for this species yet. The pond selection is saved, but species-specific guidance is not active.</p>
-  </div>
   </section>
 
   <!-- KPI Summary Cards -->
@@ -986,6 +945,7 @@
   </div>
   <p id="assessment-problem" class="text-base font-semibold text-white">Select or register a pond to inspect readings.</p>
   <p id="assessment-effect" class="text-sm text-slate-400 mt-1"></p>
+  <p id="threshold-profile-notice" class="hidden text-sm text-amber-300 mt-2"></p>
   <div id="assessment-solution-box" class="hidden mt-3 p-3 rounded-lg bg-slate-950 border border-slate-800">
   <span class="text-xs font-bold uppercase text-emerald-400 block mb-1">Recommended Action:</span>
   <p id="assessment-solution" class="text-sm text-slate-200"></p>
@@ -1020,6 +980,7 @@
   <option value="Turbidity">Turbidity (sensor index)</option>
   <option value="Ammonia, total">Ammonia, total (mg/L)</option>
   <option value="Dissolved oxygen">Dissolved oxygen (mg/L)</option>
+  <option value="TDS (ppm)">TDS (ppm)</option>
   </select>
   <select id="chart-timeframe-select" onchange="loadParameterChart()" class="px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-xs text-white">
   <option value="24h">Last 24 Hours</option>
@@ -1036,6 +997,7 @@
   <option value="Turbidity">Turbidity (sensor index)</option>
   <option value="Ammonia, total">Ammonia, total (mg/L)</option>
   <option value="Dissolved oxygen">Dissolved oxygen (mg/L)</option>
+  <option value="TDS (ppm)">TDS (ppm)</option>
   </select>
   <label class="sr-only" for="chart-y-param-select">Y-axis parameter</label>
   <select id="chart-y-param-select" onchange="loadParameterChart()" aria-label="Y-axis parameter" class="px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-xs text-white">
@@ -1045,6 +1007,7 @@
   <option value="Turbidity">Turbidity (sensor index)</option>
   <option value="Ammonia, total">Ammonia, total (mg/L)</option>
   <option value="Dissolved oxygen">Dissolved oxygen (mg/L)</option>
+  <option value="TDS (ppm)">TDS (ppm)</option>
   </select>
   <select id="chart-comparison-timeframe-select" onchange="loadParameterChart()" aria-label="Comparison timeframe" class="px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-xs text-white">
   <option value="24h">Last 24 Hours</option>
@@ -1345,8 +1308,10 @@
   <section id="sec-references" class="hidden space-y-6">
   <div>
   <h2 class="text-2xl font-bold text-white">Fish Species Water Quality Reference Database</h2>
-  <p class="text-sm text-slate-400">Scientific reference thresholds for Catfish & Tilapia</p>
+  <p class="text-sm text-slate-400">Catfish reference ranges are a draft and require supervisor approval. Tilapia reference values are pending.</p>
   </div>
+  <p class="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-200">Thresholds not yet approved</p>
+  <p class="rounded-lg border border-slate-700 bg-slate-800/60 p-3 text-sm text-slate-300">Reference values pending for Tilapia.</p>
   <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
   <div class="overflow-x-auto">
   <table class="w-full text-left border-collapse text-sm">
@@ -1355,9 +1320,10 @@
   <th class="py-3 px-4">Species</th>
   <th class="py-3 px-4">Parameter</th>
   <th class="py-3 px-4">Input Source</th>
-  <th class="py-3 px-4">Optimal Range</th>
-  <th class="py-3 px-4">Acceptable Range</th>
-  <th class="py-3 px-4">Critical Limits</th>
+  <th class="py-3 px-4">Safe Range</th>
+  <th class="py-3 px-4">Warning Range</th>
+  <th class="py-3 px-4">Danger Limits</th>
+  <th class="py-3 px-4">Sources</th>
   </tr>
   </thead>
   <tbody id="reference-table-body" class="divide-y divide-slate-800"></tbody>
@@ -1377,7 +1343,6 @@
 
   </main>
   </div>
-  <script src="pond-setup.js"></script>
   <script src="app.js"></script>
   </body>
   </html>

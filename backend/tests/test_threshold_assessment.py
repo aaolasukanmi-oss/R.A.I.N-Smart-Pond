@@ -1,0 +1,153 @@
+import hashlib
+import unittest
+from types import SimpleNamespace
+
+from sqlalchemy import create_engine, inspect
+from sqlalchemy.orm import Session
+
+from app.api.monitoring import HardwarePayload, ingest_sensor_data
+from app.core.schema_upgrade import upgrade_sqlite_schema
+from app.models.devices import Device, DeviceReading
+from app.models.monitoring import FishReferenceRange
+from app.services.assessment_engine import parameter_assessment
+from app.services.reference_seed import seed_reference_ranges
+
+
+def make_reference(**overrides):
+    values = {
+        "safe_min": 26.0,
+        "safe_max": 30.0,
+        "warning_min": 22.0,
+        "warning_max": 36.0,
+        "unit": "°C",
+        "has_thresholds": True,
+        "reference_values_pending": False,
+        "reason_warning": "Outside the best range.",
+        "reason_danger": "Outside the warning limits.",
+    }
+    values.update(overrides)
+    return SimpleNamespace(**values)
+
+
+class ThresholdAssessmentTests(unittest.TestCase):
+    def test_catfish_temperature_boundaries(self):
+        reference = make_reference()
+        self.assertEqual(parameter_assessment(reference, 26)["status"], "Safe")
+        warning = parameter_assessment(reference, 25.9)
+        self.assertEqual(warning["status"], "Warning")
+        self.assertEqual(warning["range_used"], "22 to < 26 °C")
+        self.assertEqual(parameter_assessment(reference, 22)["status"], "Warning")
+        danger = parameter_assessment(reference, 21.99)
+        self.assertEqual(danger["status"], "Danger")
+        self.assertEqual(danger["range_used"], "< 22 or > 36 °C")
+        self.assertEqual(parameter_assessment(reference, 36)["status"], "Warning")
+        self.assertEqual(parameter_assessment(reference, 36.01)["status"], "Danger")
+
+    def test_one_sided_thresholds_and_missing_values(self):
+        oxygen = make_reference(
+            safe_min=5.0,
+            safe_max=None,
+            warning_min=3.0,
+            warning_max=None,
+            unit="mg/L",
+        )
+        self.assertEqual(parameter_assessment(oxygen, 5)["status"], "Safe")
+        self.assertEqual(parameter_assessment(oxygen, 4)["range_used"], "3 to < 5 mg/L")
+        self.assertEqual(parameter_assessment(oxygen, 3)["status"], "Warning")
+        self.assertEqual(parameter_assessment(oxygen, 2.99)["status"], "Danger")
+        self.assertEqual(parameter_assessment(oxygen, None)["status"], "Incomplete")
+
+        ammonia = make_reference(
+            safe_min=None,
+            safe_max=0.1,
+            warning_min=None,
+            warning_max=1.0,
+            unit="mg/L",
+        )
+        self.assertEqual(parameter_assessment(ammonia, 0.1)["status"], "Safe")
+        self.assertEqual(parameter_assessment(ammonia, 0.5)["status"], "Warning")
+        self.assertEqual(parameter_assessment(ammonia, 1.01)["status"], "Danger")
+
+    def test_optional_tds_request_field(self):
+        payload = HardwarePayload(system_id_code="RAIN-123456", tds_ppm=125.5)
+        self.assertEqual(payload.tds_ppm, 125.5)
+        self.assertIsNone(HardwarePayload(system_id_code="RAIN-123456").tds_ppm)
+
+    def test_ingestion_stores_tds_and_skips_missing_sensor_values(self):
+        engine = create_engine("sqlite:///:memory:")
+        Device.__table__.create(bind=engine)
+        DeviceReading.__table__.create(bind=engine)
+        device_key = "test-device-key"
+        with Session(engine) as db:
+            db.add(Device(
+                device_id="RAIN-123456",
+                device_key_hash=hashlib.sha256(device_key.encode("utf-8")).hexdigest(),
+                status="unpaired",
+                created_by=1,
+            ))
+            db.commit()
+
+            response = ingest_sensor_data(
+                HardwarePayload(system_id_code="RAIN-123456", tds_ppm=0.0),
+                db,
+                device_key=device_key,
+            )
+            self.assertEqual(response["recorded_parameters"], ["TDS (ppm)"])
+            readings = db.query(DeviceReading).all()
+            self.assertEqual(len(readings), 1)
+            self.assertEqual(readings[0].parameter_name, "TDS (ppm)")
+            self.assertEqual(readings[0].value, 0)
+        engine.dispose()
+
+    def test_seed_loads_catfish_and_keeps_tilapia_pending(self):
+        engine = create_engine("sqlite:///:memory:")
+        FishReferenceRange.__table__.create(bind=engine)
+        with Session(engine) as db:
+            seed_reference_ranges(db)
+            seed_reference_ranges(db)
+            self.assertEqual(db.query(FishReferenceRange).count(), 14)
+
+            temperature = db.query(FishReferenceRange).filter_by(
+                species="Catfish",
+                parameter_name="Temperature",
+            ).one()
+            self.assertEqual((temperature.safe_min, temperature.safe_max), (26, 30))
+            self.assertEqual((temperature.warning_min, temperature.warning_max), (22, 36))
+            self.assertTrue(temperature.sources)
+
+            tilapia_temperature = db.query(FishReferenceRange).filter_by(
+                species="Tilapia",
+                parameter_name="Temperature",
+            ).one()
+            self.assertTrue(tilapia_temperature.reference_values_pending)
+            self.assertFalse(tilapia_temperature.has_thresholds)
+            self.assertIsNone(tilapia_temperature.safe_min)
+
+            tds = db.query(FishReferenceRange).filter_by(
+                species="Catfish",
+                parameter_name="TDS (ppm)",
+            ).one()
+            self.assertFalse(tds.has_thresholds)
+            self.assertIsNone(tds.safe_min)
+        engine.dispose()
+
+    def test_existing_reference_table_schema_upgrades_idempotently(self):
+        engine = create_engine("sqlite:///:memory:")
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "CREATE TABLE fish_reference_ranges (id INTEGER PRIMARY KEY)"
+            )
+        upgrade_sqlite_schema(engine)
+        upgrade_sqlite_schema(engine)
+        columns = {
+            column["name"]
+            for column in inspect(engine).get_columns("fish_reference_ranges")
+        }
+        self.assertIn("safe_min", columns)
+        self.assertIn("sources", columns)
+        self.assertIn("reference_values_pending", columns)
+        engine.dispose()
+
+
+if __name__ == "__main__":
+    unittest.main()

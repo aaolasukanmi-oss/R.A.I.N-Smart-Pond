@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Float, Boolean, ForeignKey, DateTime, Text
+from sqlalchemy import Column, Integer, String, Float, Boolean, ForeignKey, DateTime, Text, JSON
 from datetime import datetime, timezone
 from app.core.database import Base
 
@@ -19,6 +19,18 @@ class FishReferenceRange(Base):
     warning_high = Column(Float, nullable=True)
     critical_low = Column(Float, nullable=True)
     critical_high = Column(Float, nullable=True)
+    safe_min = Column(Float, nullable=True)
+    safe_max = Column(Float, nullable=True)
+    warning_min = Column(Float, nullable=True)
+    warning_max = Column(Float, nullable=True)
+    reference_text = Column(Text, nullable=True)
+    design_note = Column(Text, nullable=True)
+    reason_warning = Column(Text, nullable=True)
+    reason_danger = Column(Text, nullable=True)
+    suggested_action = Column(Text, nullable=True)
+    sources = Column(JSON, nullable=True)
+    profile_status = Column(String, nullable=True)
+    reference_values_pending = Column(Boolean, default=False, nullable=False)
 
 class SensorReading(Base):
     __tablename__ = "sensor_readings"

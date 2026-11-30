@@ -19,7 +19,7 @@ from app.models.monitoring import (
     HistoricalRecord,
     FishGrowthRecord
 )
-from app.services.assessment_engine import evaluate_pond_health
+from app.services.assessment_engine import evaluate_pond_health, parameter_assessment
 
 router = APIRouter(prefix="/api/monitoring", tags=["Water Quality Monitoring & Assessments"])
 
@@ -31,6 +31,7 @@ class HardwarePayload(BaseModel):
     ph: Optional[float] = None
     conductivity: Optional[float] = None
     turbidity: Optional[float] = None
+    tds_ppm: Optional[float] = None
     is_demo: bool = False
 
 class ManualReadingPayload(BaseModel):
@@ -118,6 +119,7 @@ def ingest_sensor_data(
             ("pH", payload.ph, "pH"),
             ("Conductivity", payload.conductivity, "µS/cm"),
             ("Turbidity", payload.turbidity, "sensor index"),
+            ("TDS (ppm)", payload.tds_ppm, "ppm"),
         ]
         recorded = []
         for name, val, unit in sensor_entries:
@@ -165,6 +167,7 @@ def ingest_sensor_data(
         ("pH", payload.ph, "pH"),
         ("Conductivity", payload.conductivity, "µS/cm"),
         ("Turbidity", payload.turbidity, "sensor index"),
+        ("TDS (ppm)", payload.tds_ppm, "ppm"),
     ]
 
     recorded = []
@@ -250,20 +253,32 @@ def get_pond_latest_status(
 
     for ref in refs:
         latest = _latest_pond_reading(db, pond.id, ref.parameter_name)
-        # Dissolved oxygen is only shown if tested with a kit
-        if ref.parameter_name == "Dissolved oxygen" and not latest:
-            continue
+        assessment = parameter_assessment(ref, latest.value if latest else None)
 
         parameters_summary.append({
             "parameter_name": ref.parameter_name,
             "unit": ref.unit,
             "input_method": ref.input_method,
             "has_thresholds": ref.has_thresholds,
-            "calibration_note": None if ref.has_thresholds else "Uncalibrated — display only (no status limit set)",
+            "calibration_note": None if ref.has_thresholds else (
+                "Reference values pending" if ref.reference_values_pending
+                else "Display only — no status limits set"
+            ),
             "value": latest.value if latest else None,
             "is_demo": latest.is_demo if latest else False,
             "timestamp": latest.timestamp if latest else None,
-            "optimal_range": f"{ref.optimal_min} - {ref.optimal_max}" if ref.has_thresholds else "Not Set"
+            "optimal_range": assessment["safe_range"],
+            "status": assessment["status"],
+            "safe_range": assessment["safe_range"],
+            "warning_range": assessment["warning_range"],
+            "danger_range": assessment["danger_range"],
+            "range_used": assessment["range_used"],
+            "reason": assessment["reason"],
+            "suggested_action": ref.suggested_action,
+            "reference_text": ref.reference_text,
+            "design_note": ref.design_note,
+            "sources": ref.sources or [],
+            "profile_status": ref.profile_status,
         })
 
     latest_assessment = (

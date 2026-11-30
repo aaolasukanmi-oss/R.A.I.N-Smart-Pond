@@ -13,6 +13,7 @@ from app.schemas.pond import (
     PondUpdate,
     PondResponse
 )
+from app.services.assessment_engine import evaluate_pond_health
 
 router = APIRouter(prefix="/api/ponds", tags=["Pond & Monitoring System Management"])
 
@@ -177,6 +178,9 @@ def update_pond_assignments(
 
     db.commit()
     db.refresh(pond)
+    if "fish_species" in update_data:
+        evaluate_pond_health(pond, db)
+        db.refresh(pond)
     return pond
 
 @router.get("/staff", tags=["Authentication & Role Management"])
