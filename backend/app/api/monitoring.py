@@ -19,7 +19,11 @@ from app.models.monitoring import (
     HistoricalRecord,
     FishGrowthRecord
 )
-from app.services.assessment_engine import evaluate_pond_health, parameter_assessment
+from app.services.assessment_engine import (
+    evaluate_pond_health,
+    latest_parameter_reading,
+    parameter_assessment,
+)
 
 router = APIRouter(prefix="/api/monitoring", tags=["Water Quality Monitoring & Assessments"])
 
@@ -65,31 +69,6 @@ def _can_access_pond(db: Session, user: User, pond: Pond) -> bool:
 
 def _timestamp_key(value: datetime) -> datetime:
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
-
-
-def _latest_pond_reading(db: Session, pond_id: int, parameter_name: str):
-    legacy = (
-        db.query(SensorReading)
-        .filter(SensorReading.pond_id == pond_id, SensorReading.parameter_name == parameter_name)
-        .order_by(desc(SensorReading.timestamp))
-        .first()
-    )
-    device = (
-        db.query(DeviceReading)
-        .join(Device, Device.device_id == DeviceReading.device_id)
-        .filter(
-            Device.pond_id == pond_id,
-            Device.status == "paired",
-            DeviceReading.parameter_name == parameter_name,
-        )
-        .order_by(desc(DeviceReading.timestamp))
-        .first()
-    )
-    if legacy is None:
-        return device
-    if device is None:
-        return legacy
-    return max((legacy, device), key=lambda reading: _timestamp_key(reading.timestamp))
 
 
 # --- 1. HARDWARE SENSOR INGESTION ENDPOINT (ESP32 / ESP8266) ---
@@ -252,8 +231,8 @@ def get_pond_latest_status(
     parameters_summary = []
 
     for ref in refs:
-        latest = _latest_pond_reading(db, pond.id, ref.parameter_name)
-        assessment = parameter_assessment(ref, latest.value if latest else None)
+        latest = latest_parameter_reading(db, pond.id, ref)
+        assessment = parameter_assessment(ref, latest["value"])
 
         parameters_summary.append({
             "parameter_name": ref.parameter_name,
@@ -264,9 +243,9 @@ def get_pond_latest_status(
                 "Reference values pending" if ref.reference_values_pending
                 else "Display only — no status limits set"
             ),
-            "value": latest.value if latest else None,
-            "is_demo": latest.is_demo if latest else False,
-            "timestamp": latest.timestamp if latest else None,
+            "value": latest["value"],
+            "is_demo": latest["is_demo"],
+            "timestamp": latest["timestamp"],
             "optimal_range": assessment["safe_range"],
             "status": assessment["status"],
             "safe_range": assessment["safe_range"],
