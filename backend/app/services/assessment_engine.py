@@ -1,4 +1,5 @@
-from datetime import timezone
+from datetime import datetime, timedelta, timezone
+from math import isfinite
 from typing import Optional
 
 from sqlalchemy import desc
@@ -13,6 +14,11 @@ from app.models.monitoring import (
     SensorReading,
 )
 from app.models.pond import Pond
+
+
+TOTAL_AMMONIA_PARAMETER = "Ammonia, total"
+CALCULATED_AMMONIA_PARAMETER = "Ammonia (un-ionized NH3, calculated)"
+AMMONIA_INPUT_MAX_AGE = timedelta(hours=24)
 
 
 def _format_limit(minimum: Optional[float], maximum: Optional[float], unit: str) -> str:
@@ -175,6 +181,69 @@ def _latest_reading(db: Session, pond_id: int, parameter_name: str):
     return device if device_time > legacy_time else legacy
 
 
+def _is_fresh(reading, now: datetime) -> bool:
+    if reading is None or reading.timestamp is None:
+        return False
+    timestamp = (
+        reading.timestamp.replace(tzinfo=timezone.utc)
+        if reading.timestamp.tzinfo is None
+        else reading.timestamp
+    )
+    age = now - timestamp
+    return timedelta(0) <= age <= AMMONIA_INPUT_MAX_AGE
+
+
+def latest_parameter_reading(
+    db: Session,
+    pond_id: int,
+    reference: FishReferenceRange,
+    now: Optional[datetime] = None,
+) -> dict:
+    if reference.parameter_name != CALCULATED_AMMONIA_PARAMETER:
+        reading = _latest_reading(db, pond_id, reference.parameter_name)
+        return {
+            "value": reading.value if reading else None,
+            "timestamp": reading.timestamp if reading else None,
+            "is_demo": reading.is_demo if reading else False,
+            "source_type": reading.source_type if reading else reference.input_method,
+        }
+
+    current_time = now or datetime.now(timezone.utc)
+    total_ammonia = _latest_reading(db, pond_id, TOTAL_AMMONIA_PARAMETER)
+    ph = _latest_reading(db, pond_id, "pH")
+    temperature = _latest_reading(db, pond_id, "Temperature")
+    inputs = (total_ammonia, ph, temperature)
+    metadata = {
+        "timestamp": total_ammonia.timestamp if total_ammonia else None,
+        "is_demo": any(reading.is_demo for reading in inputs if reading is not None),
+        "source_type": "calculated",
+    }
+
+    if not all(_is_fresh(reading, current_time) for reading in inputs):
+        return {"value": None, **metadata}
+
+    total_value = float(total_ammonia.value)
+    ph_value = float(ph.value)
+    temperature_kelvin = float(temperature.value) + 273.15
+    if (
+        not all(isfinite(value) for value in (total_value, ph_value, temperature_kelvin))
+        or total_value < 0
+        or temperature_kelvin <= 0
+    ):
+        return {"value": None, **metadata}
+
+    pka = 0.09018 + 2729.92 / temperature_kelvin
+    exponent = pka - ph_value
+    if exponent >= 300:
+        fraction_nh3 = 0.0
+    elif exponent <= -300:
+        fraction_nh3 = 1.0
+    else:
+        fraction_nh3 = 1 / (1 + 10 ** exponent)
+    value = total_value * fraction_nh3
+    return {"value": value if isfinite(value) else None, **metadata}
+
+
 def evaluate_pond_health(pond: Pond, db: Session) -> None:
     references = (
         db.query(FishReferenceRange)
@@ -197,14 +266,14 @@ def evaluate_pond_health(pond: Pond, db: Session) -> None:
     findings = []
     statuses = []
     for reference in threshold_references:
-        reading = _latest_reading(db, pond.id, reference.parameter_name)
-        assessment = parameter_assessment(reference, reading.value if reading else None)
+        reading = latest_parameter_reading(db, pond.id, reference)
+        assessment = parameter_assessment(reference, reading["value"])
         statuses.append(assessment["status"])
         if assessment["status"] in {"Warning", "Danger"}:
             findings.append({
                 "status": assessment["status"],
                 "parameter": reference.parameter_name,
-                "value": reading.value,
+                "value": reading["value"],
                 "unit": reference.unit,
                 "range": assessment["range_used"],
                 "reason": assessment["reason"] or f"{reference.parameter_name} is outside its safe range.",

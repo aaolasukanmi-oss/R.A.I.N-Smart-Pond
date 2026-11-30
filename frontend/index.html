@@ -608,6 +608,7 @@
       }
     }
   </style>
+  <link rel="stylesheet" href="styles.css" />
   </head>
   <body class="antialiased min-h-screen">
 
@@ -640,9 +641,9 @@
   <div><span>02 · ASSESS</span><strong>Catfish and Tilapia guidance</strong></div>
   <div><span>03 · ACT</span><strong>Clear alerts and next steps</strong></div>
   </div>
-  <div class="pond-scene" role="img" aria-label="Illustration of a water sensor and sample pond reading">
+  <div class="pond-scene" role="img" aria-label="Illustration of a water sensor with an example reading, not live pond data">
   <span class="pond-scene-label">A clearer view of pond conditions</span>
-  <span class="sample-label">ILLUSTRATIVE READING</span>
+  <span class="sample-label">ILLUSTRATION · NOT LIVE DATA</span>
   <span class="pond-probe" aria-hidden="true"></span>
   <div class="pond-scene-reading">
   <span>Water quality</span>
@@ -865,6 +866,71 @@
   </button>
   </div>
 
+  <section id="overview-pond-panel" class="overview-pond-panel" aria-labelledby="overview-pond-title">
+  <div class="overview-pond-copy">
+  <span class="overview-eyebrow">ENVIRONMENTAL SNAPSHOT</span>
+  <h3 id="overview-pond-title">The Living Pond</h3>
+  <p>Explore a status-led view of a pond using its latest saved assessment and readings.</p>
+  <label for="overview-pond-select">Pond in focus</label>
+  <select id="overview-pond-select" onchange="selectOverviewPond()">
+  <option value="">Loading ponds...</option>
+  </select>
+  <div class="overview-status-panel">
+  <div class="overview-status-heading">
+  <span class="overview-field-label">LATEST STORED STATUS</span>
+  <span id="overview-pond-status" class="overview-status-pill status-unavailable">DATA UNAVAILABLE</span>
+  </div>
+  <p id="overview-pond-status-note">No pond is selected. The visualization remains neutral until data is available.</p>
+  <button id="overview-inspect-button" type="button" onclick="inspectOverviewPond()" disabled>Open pond assessment</button>
+  </div>
+  <p class="overview-science-note">Illustrative status only. Fish behaviour is not detected by this system.</p>
+  </div>
+
+  <div id="overview-pond-scene" class="overview-pond-scene state-unavailable" role="img" aria-label="Neutral pond illustration. No live pond data selected.">
+  <div class="overview-scene-topline">
+  <span id="overview-pond-code">NO POND SELECTED</span>
+  <span id="overview-pond-species">Species unavailable</span>
+  </div>
+  <svg class="overview-water-art" viewBox="0 0 640 360" aria-hidden="true" focusable="false">
+  <path class="overview-water-glow" d="M0 180C110 130 185 220 310 175S510 120 640 174V360H0Z"/>
+  <path class="overview-water-line overview-water-line-one" d="M0 204C115 163 202 237 325 198S522 158 640 202"/>
+  <path class="overview-water-line overview-water-line-two" d="M0 238C120 204 222 270 348 232S530 205 640 236"/>
+  <path class="overview-fish" d="M244 172c24-22 60-25 91-10l26-17v48l-26-17c-31 16-67 13-91-9l-23-4z"/>
+  <circle class="overview-fish-eye" cx="320" cy="169" r="3"/>
+  <path class="overview-fish overview-fish-small" d="M413 226c16-15 39-17 59-7l17-11v34l-17-12c-20 11-43 9-59-6l-15-3z"/>
+  <circle class="overview-fish-eye" cx="463" cy="224" r="2.5"/>
+  </svg>
+  <div class="overview-reading-panel">
+  <span>Latest recorded reading</span>
+  <strong id="overview-latest-value">No readings yet</strong>
+  <span id="overview-latest-meta">No sensor or test-kit reading is available.</span>
+  </div>
+  </div>
+
+  <div class="overview-context-strip" aria-label="Additional farm context">
+  <article>
+  <span>Paired devices</span>
+  <strong id="overview-paired-device-count">—</strong>
+  <p>Pairing does not confirm a live connection.</p>
+  </article>
+  <article>
+  <span>Unread alerts</span>
+  <strong id="overview-unread-alert-count">—</strong>
+  <p>Notifications awaiting review.</p>
+  </article>
+  <article>
+  <span>Growth-stage profile</span>
+  <strong>Not recorded</strong>
+  <p>The current pond profile has no life-stage field.</p>
+  </article>
+  <article>
+  <span>Recent activity</span>
+  <strong id="overview-recent-activity">No notifications yet</strong>
+  <p id="overview-recent-activity-time">Activity appears here when recorded.</p>
+  </article>
+  </div>
+  </section>
+
   <section class="bg-slate-900 border border-slate-800 rounded-xl p-5 md:p-6 space-y-5" aria-labelledby="farm-setup-title">
   <div>
   <h3 id="farm-setup-title" class="text-lg font-bold text-white">Registered pond species</h3>
@@ -875,25 +941,25 @@
   </section>
 
   <!-- KPI Summary Cards -->
-  <div class="grid grid-cols-2 lg:grid-cols-5 gap-4">
-  <div class="bg-slate-900 border border-slate-800 p-4 rounded-xl">
-  <p class="text-xs uppercase font-semibold text-slate-400">Registered Ponds</p>
+  <div class="overview-kpi-strip" role="group" aria-label="Pond status totals">
+  <div class="overview-kpi overview-kpi-total">
+  <p>Registered Ponds</p>
   <p id="kpi-total" class="text-3xl font-bold text-white mt-1">0</p>
   </div>
-  <div class="bg-slate-900 border border-emerald-500/30 p-4 rounded-xl">
-  <p class="text-xs uppercase font-semibold text-emerald-400">SAFE Ponds</p>
+  <div class="overview-kpi overview-kpi-safe">
+  <p>SAFE Ponds</p>
   <p id="kpi-safe" class="text-3xl font-bold text-emerald-400 mt-1">0</p>
   </div>
-  <div class="bg-slate-900 border border-amber-500/30 p-4 rounded-xl">
-  <p class="text-xs uppercase font-semibold text-amber-400">ALERT Ponds</p>
+  <div class="overview-kpi overview-kpi-alert">
+  <p>ALERT Ponds</p>
   <p id="kpi-alert" class="text-3xl font-bold text-amber-400 mt-1">0</p>
   </div>
-  <div class="bg-slate-900 border border-red-500/30 p-4 rounded-xl">
-  <p class="text-xs uppercase font-semibold text-red-400">ENDANGERED</p>
+  <div class="overview-kpi overview-kpi-danger">
+  <p>ENDANGERED</p>
   <p id="kpi-endangered" class="text-3xl font-bold text-red-400 mt-1">0</p>
   </div>
-  <div class="bg-slate-900 border border-slate-700 p-4 rounded-xl">
-  <p class="text-xs uppercase font-semibold text-slate-400">Data Unavailable</p>
+  <div class="overview-kpi overview-kpi-unavailable">
+  <p>Data Unavailable</p>
   <p id="kpi-unavailable" class="text-3xl font-bold text-slate-300 mt-1">-</p>
   </div>
   </div>
@@ -908,11 +974,11 @@
   <table class="w-full text-left border-collapse">
   <thead>
   <tr class="bg-slate-950/60 text-slate-400 text-xs uppercase border-b border-slate-800">
-  <th class="py-3 px-6">Pond ID</th>
-  <th class="py-3 px-6">Pond Name</th>
-  <th class="py-3 px-6">Fish Species</th>
-  <th class="py-3 px-6">Safety Status</th>
-  <th class="py-3 px-6 text-right">Action</th>
+  <th scope="col" class="py-3 px-6">Pond ID</th>
+  <th scope="col" class="py-3 px-6">Pond Name</th>
+  <th scope="col" class="py-3 px-6">Fish Species</th>
+  <th scope="col" class="py-3 px-6">Safety Status</th>
+  <th scope="col" class="py-3 px-6 text-right">Action</th>
   </tr>
   </thead>
   <tbody id="pond-health-table-body" class="divide-y divide-slate-800 text-sm">
@@ -956,12 +1022,12 @@
   <div>
   <h3 class="text-sm font-bold uppercase text-slate-400 mb-3">Monitored Parameters</h3>
   <div id="parameter-cards-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-  <!-- Populated dynamically -->
+  <p class="monitoring-parameters-empty col-span-full" role="status">Select a registered pond to view its latest parameter readings.</p>
   </div>
   </div>
 
   <!-- Interactive Chart Panel -->
-  <div class="bg-slate-900 border border-slate-800 rounded-xl p-6">
+  <div class="monitoring-chart-panel bg-slate-900 border border-slate-800 rounded-xl p-6">
   <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
   <div>
   <h3 class="font-bold text-white">Water Quality Graph</h3>
@@ -987,6 +1053,7 @@
   <option value="7d">Last 7 Days</option>
   <option value="30d">Last 30 Days</option>
   </select>
+  </div>
   </div>
   <div id="chart-comparison-controls" class="hidden flex flex-wrap gap-2">
   <label class="sr-only" for="chart-x-param-select">X-axis parameter</label>
@@ -1016,23 +1083,23 @@
   </select>
   </div>
   </div>
-  <div class="h-72">
+  <div class="monitoring-chart-frame h-72">
   <canvas id="wqChart"></canvas>
-  </div>
   <p id="chart-empty-message" class="hidden text-sm text-slate-400 mt-3" role="status"></p>
+  </div>
   </div>
   </section>
 
   <!-- SECTION 3: MANUAL TEST KIT ENTRY & DEMO SENSOR SIMULATOR -->
   <section id="sec-manual-entry" class="hidden space-y-6">
-  <div>
+  <div class="manual-entry-header">
   <h2 class="text-2xl font-bold text-white">Manual Test Kit Entry & Sensor Simulation</h2>
   <p class="text-sm text-slate-400">Record Ammonia & optional Dissolved Oxygen test kit results, or simulate sensor packets (labeled DEMO DATA)</p>
   </div>
 
-  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+  <div class="manual-entry-grid grid grid-cols-1 lg:grid-cols-2 gap-6">
   <!-- Manual Test Kit Form -->
-  <div class="bg-slate-900 border border-slate-800 rounded-xl p-6">
+  <div class="manual-test-card bg-slate-900 border border-slate-800 rounded-xl p-6">
   <h3 class="font-bold text-white mb-1">Manual Water Test Kit Entry</h3>
   <p class="text-xs text-slate-400 mb-4">Dissolved Oxygen is optional — only enter if tested with a kit.</p>
   <form onsubmit="submitManualEntry(event)" class="space-y-4">
@@ -1057,7 +1124,7 @@
   </div>
 
   <!-- Hardware Sensor Demo Simulator -->
-  <div class="bg-slate-900 border border-amber-500/30 rounded-xl p-6">
+  <div class="manual-demo-card bg-slate-900 border border-amber-500/30 rounded-xl p-6">
   <div class="flex items-center justify-between mb-1">
   <h3 class="font-bold text-white">Hardware Sensor Simulator</h3>
   <span class="px-2 py-0.5 text-xs font-bold bg-amber-500/20 text-amber-300 rounded">DEMO DATA</span>
@@ -1107,18 +1174,17 @@
   </form>
   </div>
   </div>
-  </div>
   </section>
 
   <!-- SECTION 4: POND & DEVICE MANAGEMENT -->
   <section id="sec-ponds-manage" class="hidden space-y-6">
-  <div>
+  <div class="pond-management-header">
   <h2 class="text-2xl font-bold text-white">Pond & Device Management</h2>
   <p class="text-sm text-slate-400">Pair your device to one of your ponds, review its status, or remove it.</p>
   </div>
 
-  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-  <div class="bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-4">
+  <div class="device-management-grid grid grid-cols-1 lg:grid-cols-2 gap-6">
+  <div class="pair-device-card bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-4">
   <h3 class="font-bold text-white">Add device</h3>
   <form id="device-pair-form" onsubmit="handlePairDevice(event)" class="space-y-3">
   <div>
@@ -1145,7 +1211,7 @@
   <p id="device-feedback" class="hidden text-sm" role="status"></p>
   </div>
 
-  <div class="bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-4">
+  <div class="device-list-card bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-4">
   <h3 class="font-bold text-white">Your devices</h3>
   <div id="devices-list" class="space-y-3 text-sm">
   <p class="text-slate-500">Loading devices...</p>
@@ -1153,7 +1219,7 @@
   </div>
   </div>
 
-  <div id="admin-device-panel" class="hidden bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-4">
+  <div id="admin-device-panel" class="device-provision-card hidden bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-4">
   <h3 class="font-bold text-white">Provision device (admin)</h3>
   <p class="text-sm text-slate-400">The device key and pairing code are shown only once. Store or print them securely.</p>
   <form id="device-create-form" onsubmit="handleCreateDevices(event)" class="flex flex-col sm:flex-row gap-3">
@@ -1174,9 +1240,9 @@
   </div>
 
   <div id="admin-existing-management">
-  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+  <div class="pond-admin-grid grid grid-cols-1 lg:grid-cols-2 gap-6">
   <!-- Register Monitoring System ID -->
-  <div class="bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-4">
+  <div class="system-register-card bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-4">
   <h3 class="font-bold text-white">1. Register Monitoring System ID</h3>
   <form id="system-register-form" onsubmit="handleRegisterSystem(event)" class="space-y-3">
   <div>
@@ -1204,7 +1270,7 @@
   </div>
 
   <!-- Register New Pond -->
-  <div class="bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-4">
+  <div class="pond-register-card bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-4">
   <h3 class="font-bold text-white">2. Register Fish Pond</h3>
   <form onsubmit="handleRegisterPond(event)" class="space-y-3">
   <div class="grid grid-cols-2 gap-3">
@@ -1259,13 +1325,13 @@
 
   <!-- SECTION 5: ADMIN STAFF MANAGEMENT -->
   <section id="sec-staff-manage" class="hidden space-y-6">
-  <div>
+  <div class="staff-management-header">
   <h2 class="text-2xl font-bold text-white">Manager & Farmer Account Management</h2>
   <p class="text-sm text-slate-400">Create authorized accounts for your farm managers and pond farmers</p>
   </div>
 
-  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-  <div class="bg-slate-900 border border-slate-800 rounded-xl p-6">
+  <div class="staff-management-grid grid grid-cols-1 lg:grid-cols-2 gap-6">
+  <div class="staff-create-card bg-slate-900 border border-slate-800 rounded-xl p-6">
   <h3 class="font-bold text-white mb-4">Create Staff Account</h3>
   <form onsubmit="handleCreateStaff(event)" class="space-y-4">
   <div>
@@ -1273,7 +1339,6 @@
   <input type="text" id="staff-name" required placeholder="John Doe"
   class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-white" />
   </div>
-  <div>
   <div>
   <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Staff Username</label>
   <input type="text" id="staff-username" required placeholder="e.g. manager_john"
@@ -1297,7 +1362,7 @@
   </form>
   </div>
 
-  <div class="bg-slate-900 border border-slate-800 rounded-xl p-6">
+  <div class="staff-list-card bg-slate-900 border border-slate-800 rounded-xl p-6">
   <h3 class="font-bold text-white mb-4">Authorized Farm Staff</h3>
   <div id="staff-list" class="space-y-3 text-sm"></div>
   </div>
@@ -1306,15 +1371,14 @@
 
   <!-- SECTION 6: FISH REFERENCE DATABASE -->
   <section id="sec-references" class="hidden space-y-6">
-  <div>
+  <div class="reference-page-header">
   <h2 class="text-2xl font-bold text-white">Fish Species Water Quality Reference Database</h2>
-  <p class="text-sm text-slate-400">Catfish reference ranges are a draft and require supervisor approval. Tilapia reference values are pending.</p>
+  <p class="text-sm text-slate-400">Approved reference profiles are active for Catfish and Tilapia. Ammonia status uses calculated NH3 from recent total-ammonia, pH, and temperature readings.</p>
   </div>
-  <p class="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-200">Thresholds not yet approved</p>
-  <p class="rounded-lg border border-slate-700 bg-slate-800/60 p-3 text-sm text-slate-300">Reference values pending for Tilapia.</p>
-  <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
-  <div class="overflow-x-auto">
-  <table class="w-full text-left border-collapse text-sm">
+  <p class="reference-notice reference-notice-approved rounded-lg border p-3 text-sm">Catfish and Tilapia threshold profiles approved</p>
+  <div class="reference-table-panel bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+  <div class="reference-table-scroll overflow-x-auto">
+  <table class="reference-table w-full text-left border-collapse text-sm">
   <thead>
   <tr class="bg-slate-950 text-slate-400 text-xs uppercase border-b border-slate-800">
   <th class="py-3 px-4">Species</th>
@@ -1334,11 +1398,11 @@
 
   <!-- SECTION 7: NOTIFICATIONS -->
   <section id="sec-notifications" class="hidden space-y-6">
-  <div>
+  <div class="notifications-page-header">
   <h2 class="text-2xl font-bold text-white">Alerts & Notifications</h2>
   <p class="text-sm text-slate-400">Automatic alerts generated when ponds enter ALERT or ENDANGERED conditions</p>
   </div>
-  <div id="notifications-list" class="space-y-3"></div>
+  <div id="notifications-list" class="notifications-list space-y-3"></div>
   </section>
 
   </main>

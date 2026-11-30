@@ -12,8 +12,8 @@ PARAMETERS = {
     "temperature_c": ("Temperature", "°C", "sensor"),
     "ph": ("pH", "pH", "sensor"),
     "dissolved_oxygen_mg_l": ("Dissolved oxygen", "mg/L", "manual"),
-    "ammonia_nh3n_mg_l": ("Ammonia, total", "mg/L", "manual"),
-    "ammonia_un_ionized_nh3_mg_l": ("Ammonia, total", "mg/L", "manual"),
+    "ammonia_total_mg_l": ("Ammonia, total", "mg/L", "manual"),
+    "ammonia_nh3_mg_l": ("Ammonia (un-ionized NH3, calculated)", "mg/L", "calculated"),
     "conductivity_us_cm": ("Conductivity", "µS/cm", "sensor"),
     "turbidity": ("Turbidity", "sensor index", "sensor"),
     "tds_ppm": ("TDS (ppm)", "ppm", "sensor"),
@@ -38,20 +38,15 @@ def _profile_rows() -> list[dict[str, Any]]:
         profile = payload["profiles"][species_id]
         for parameter_id, parameter in profile["parameters"].items():
             parameter_name, unit, input_method = PARAMETERS[parameter_id]
-            is_pending = species_id == "tilapia"
-            thresholds = parameter if species_id == "catfish" else {}
+            is_pending = (
+                profile.get("status") != "APPROVED"
+                or str(parameter.get("approval", "")).startswith("PENDING")
+            )
+            thresholds = {} if is_pending else parameter
             safe = thresholds.get("safe") or {}
             warning = thresholds.get("warning") or {}
-            reference_text = (
-                "Reference values pending supervisor review."
-                if is_pending
-                else parameter.get("reference", "")
-            )
-            design_note = (
-                "Tilapia limits are not active until reviewed and approved."
-                if is_pending
-                else parameter.get("design_note")
-            )
+            reference_text = parameter.get("reference", "")
+            design_note = parameter.get("design_note")
 
             rows.append({
                 "species": species_name,
@@ -73,10 +68,10 @@ def _profile_rows() -> list[dict[str, Any]]:
                 "warning_max": warning.get("max"),
                 "reference_text": reference_text,
                 "design_note": design_note,
-                "reason_warning": parameter.get("reason_warning") if not is_pending else None,
-                "reason_danger": parameter.get("reason_danger") if not is_pending else None,
-                "suggested_action": parameter.get("suggested_action") if not is_pending else None,
-                "sources": _source_records(reference_text, profile.get("sources", {})) if not is_pending else [],
+                "reason_warning": parameter.get("reason_warning"),
+                "reason_danger": parameter.get("reason_danger"),
+                "suggested_action": parameter.get("suggested_action"),
+                "sources": _source_records(reference_text, profile.get("sources", {})),
                 "profile_status": profile["status"],
                 "reference_values_pending": is_pending,
             })

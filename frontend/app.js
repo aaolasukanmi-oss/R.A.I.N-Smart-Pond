@@ -316,6 +316,25 @@ async function fetchPonds() {
   const optionsHtml = userPonds.map(p => `<option value="${p.id}">${p.pond_id_code} — ${p.name} (${p.fish_species})</option>`).join("");
   monitorSelect.innerHTML = optionsHtml || `<option value="">No ponds</option>`;
   manualSelect.innerHTML = optionsHtml || `<option value="">No ponds</option>`;
+  const overviewSelect = document.getElementById("overview-pond-select");
+  overviewSelect.replaceChildren();
+  if (userPonds.length === 0) {
+    const option = document.createElement("option");
+    option.value = "";
+    option.textContent = "No ponds available";
+    overviewSelect.appendChild(option);
+    overviewSelect.disabled = true;
+  } else {
+    userPonds.forEach(pond => {
+      const option = document.createElement("option");
+      option.value = pond.id;
+      option.textContent = `${pond.pond_id_code} — ${pond.name}`;
+      overviewSelect.appendChild(option);
+    });
+    overviewSelect.value = monitorSelect.value || String(userPonds[0].id);
+    overviewSelect.disabled = false;
+  }
+
   const devicePondSelect = document.getElementById("device-pond-id");
   devicePondSelect.replaceChildren();
   if (userPonds.length === 0) {
@@ -334,7 +353,115 @@ async function fetchPonds() {
 
   if (userPonds.length > 0) {
     await loadPondDetails();
+  } else {
+    renderOverviewPond(null);
+    await loadParameterChart();
   }
+}
+
+function renderOverviewPond(data) {
+  const select = document.getElementById("overview-pond-select");
+  const statusElement = document.getElementById("overview-pond-status");
+  const statusNote = document.getElementById("overview-pond-status-note");
+  const scene = document.getElementById("overview-pond-scene");
+  const inspectButton = document.getElementById("overview-inspect-button");
+  const pondCode = document.getElementById("overview-pond-code");
+  const pondSpecies = document.getElementById("overview-pond-species");
+  const readingValue = document.getElementById("overview-latest-value");
+  const readingMeta = document.getElementById("overview-latest-meta");
+
+  const supportedStatuses = ["SAFE", "ALERT", "ENDANGERED", "DATA UNAVAILABLE"];
+  const status = data && supportedStatuses.includes(data.health_status)
+    ? data.health_status
+    : "DATA UNAVAILABLE";
+  const statusClasses = {
+    SAFE: "state-safe",
+    ALERT: "state-warning",
+    ENDANGERED: "state-danger",
+    "DATA UNAVAILABLE": "state-unavailable"
+  };
+  const statusNotes = {
+    SAFE: "The latest stored assessment is Safe. Open the full view to inspect its readings and profile notice.",
+    ALERT: "The latest stored assessment reports an alert. Open the full view for measured values and suggested actions.",
+    ENDANGERED: "The latest stored assessment reports danger. Open the full view for measured values and suggested actions.",
+    "DATA UNAVAILABLE": "No usable assessment is available. The scene remains neutral; missing data is never shown as Safe."
+  };
+
+  statusElement.textContent = status;
+  statusElement.className = `overview-status-pill ${statusClasses[status]}`;
+  statusNote.textContent = statusNotes[status];
+  scene.className = `overview-pond-scene ${statusClasses[status]}`;
+  inspectButton.disabled = !data;
+
+  if (!data) {
+    select.value = "";
+    pondCode.textContent = "NO POND SELECTED";
+    pondSpecies.textContent = "Species unavailable";
+    scene.setAttribute("aria-label", "Neutral pond illustration. No live pond data selected.");
+    readingValue.textContent = "No readings yet";
+    readingMeta.textContent = "No sensor or test-kit reading is available.";
+    return;
+  }
+
+  select.value = String(data.pond_id);
+  pondCode.textContent = data.pond_id_code || "POND";
+  pondSpecies.textContent = data.fish_species || "Species unavailable";
+  scene.setAttribute(
+    "aria-label",
+    `Illustrative pond status for ${data.pond_name || data.pond_id_code}: ${status}. Fish behaviour is not detected.`
+  );
+
+  let latestReading = null;
+  let latestTimestamp = Number.NEGATIVE_INFINITY;
+  (data.parameters || []).forEach(parameter => {
+    if (parameter.value === null || parameter.value === undefined || parameter.value === "") return;
+    const timestamp = Date.parse(parameter.timestamp || "");
+    if (!latestReading || (Number.isFinite(timestamp) && timestamp > latestTimestamp)) {
+      latestReading = parameter;
+      latestTimestamp = Number.isFinite(timestamp) ? timestamp : Number.NEGATIVE_INFINITY;
+    }
+  });
+
+  if (!latestReading) {
+    readingValue.textContent = "No readings yet";
+    readingMeta.textContent = "No sensor or test-kit reading is available.";
+    return;
+  }
+
+  readingValue.textContent = `${latestReading.value}${latestReading.unit ? ` ${latestReading.unit}` : ""}`;
+  const timestampLabel = Number.isFinite(latestTimestamp)
+    ? new Date(latestTimestamp).toLocaleString()
+    : "Timestamp unavailable";
+  const sourceLabel = latestReading.input_method === "manual"
+    ? "Manual test kit"
+    : latestReading.input_method === "calculated" ? "Calculated NH3" : "Sensor";
+  const demoLabel = latestReading.is_demo ? " · Demo data" : "";
+  readingMeta.textContent = `${latestReading.parameter_name} · ${sourceLabel} · ${timestampLabel}${demoLabel}`;
+}
+
+async function selectOverviewPond() {
+  const selectedPondId = document.getElementById("overview-pond-select").value;
+  if (!selectedPondId) {
+    renderOverviewPond(null);
+    return;
+  }
+
+  document.getElementById("monitor-pond-select").value = selectedPondId;
+  const errorBox = document.getElementById("dashboard-error");
+  errorBox.classList.add("hidden");
+  errorBox.textContent = "";
+  try {
+    await loadPondDetails();
+  } catch (error) {
+    errorBox.textContent = `Unable to load the selected pond: ${error.message}`;
+    errorBox.classList.remove("hidden");
+  }
+}
+
+function inspectOverviewPond() {
+  const selectedPondId = document.getElementById("overview-pond-select").value;
+  if (!selectedPondId) return;
+  inspectPond(Number(selectedPondId));
 }
 
 async function fetchDevices() {
@@ -343,6 +470,9 @@ async function fetchDevices() {
   });
   const data = await response.json();
   if (!response.ok) throw new Error(data.detail || "Unable to load devices.");
+
+  document.getElementById("overview-paired-device-count").textContent =
+    data.filter(device => device.status === "paired").length;
 
   const list = document.getElementById("devices-list");
   list.replaceChildren();
@@ -441,7 +571,12 @@ async function fetchReferences() {
             ? `Below ${reference.warning_min} ${reference.unit}`.trim()
             : `Above ${reference.warning_max} ${reference.unit}`.trim()
         : "No limits yet";
-    [reference.species, reference.parameter_name, reference.input_method, safe, warning, danger].forEach(value => {
+    const inputSource = {
+      sensor: "Sensor",
+      manual: "Manual test kit",
+      calculated: "Calculated NH3"
+    }[reference.input_method] || reference.input_method;
+    [reference.species, reference.parameter_name, inputSource, safe, warning, danger].forEach(value => {
       const cell = document.createElement("td");
       cell.className = "py-3 px-4";
       cell.textContent = value;
@@ -467,20 +602,39 @@ async function fetchNotifications() {
   });
   if (!res.ok) throw new Error("Unable to load notifications.");
   const notifications = await res.json();
-  document.getElementById("notif-count").textContent = notifications.filter(item => !item.is_read).length;
+  const unreadCount = notifications.filter(item => !item.is_read).length;
+  document.getElementById("notif-count").textContent = unreadCount;
+  document.getElementById("overview-unread-alert-count").textContent = unreadCount;
+
+  const recentActivity = notifications[0];
+  const activityTitle = document.getElementById("overview-recent-activity");
+  const activityTime = document.getElementById("overview-recent-activity-time");
+  if (recentActivity) {
+    const pond = userPonds.find(item => item.id === recentActivity.pond_id);
+    const pondLabel = pond ? pond.pond_id_code : "Pond";
+    activityTitle.textContent = `${recentActivity.severity}: ${pondLabel} · ${recentActivity.affected_parameter}`;
+    const timestamp = Date.parse(recentActivity.created_at || "");
+    activityTime.textContent = Number.isFinite(timestamp)
+      ? new Date(timestamp).toLocaleString()
+      : "Timestamp unavailable";
+  } else {
+    activityTitle.textContent = "No notifications yet";
+    activityTime.textContent = "Activity appears here when recorded.";
+  }
 
   const list = document.getElementById("notifications-list");
   list.replaceChildren(...notifications.map(item => {
     const card = document.createElement("article");
-    card.className = "p-4 rounded-lg border border-slate-800 bg-slate-900";
+    card.className = "notification-card p-4 rounded-lg border border-slate-800 bg-slate-900";
+    card.dataset.severity = item.severity;
     const title = document.createElement("h3");
-    title.className = "font-semibold text-white";
+    title.className = "notification-card-title font-semibold text-white";
     title.textContent = `${item.severity}: ${item.affected_parameter}`;
     const description = document.createElement("p");
-    description.className = "text-sm text-slate-300 mt-1";
+    description.className = "notification-card-description text-sm text-slate-300 mt-1";
     description.textContent = item.possible_problem;
     const solution = document.createElement("p");
-    solution.className = "text-sm text-emerald-300 mt-2";
+    solution.className = "notification-card-solution text-sm text-emerald-300 mt-2";
     solution.textContent = item.proposed_solution;
     card.append(title, description, solution);
     return card;
@@ -514,10 +668,17 @@ function renderParameterCard(param) {
   name.className = "text-sm font-semibold text-slate-300";
   name.textContent = param.parameter_name;
   const sourceBadge = document.createElement("span");
-  sourceBadge.className = param.input_method === "manual"
-    ? "text-[10px] uppercase px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30"
-    : "text-[10px] uppercase px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30";
-  sourceBadge.textContent = param.input_method === "manual" ? "Manual Kit" : "Sensor";
+  const sourceStyles = {
+    manual: "text-[10px] uppercase px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30",
+    calculated: "text-[10px] uppercase px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30",
+    sensor: "text-[10px] uppercase px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30"
+  };
+  sourceBadge.className = sourceStyles[param.input_method] || sourceStyles.sensor;
+  sourceBadge.textContent = {
+    manual: "Manual Kit",
+    calculated: "Calculated NH3",
+    sensor: "Sensor"
+  }[param.input_method] || "Sensor";
   heading.append(name, sourceBadge);
   if (param.is_demo) {
     const demoBadge = document.createElement("span");
@@ -594,7 +755,9 @@ function renderParameterCard(param) {
   } else if (param.status === "Incomplete") {
     const note = document.createElement("p");
     note.className = "mt-2 text-xs text-slate-400";
-    note.textContent = "A reading is required before this parameter can be marked Safe.";
+    note.textContent = param.input_method === "calculated"
+      ? "NH3 needs total ammonia, pH, and temperature readings less than 24 hours old."
+      : "A reading is required before this parameter can be marked Safe.";
     card.appendChild(note);
   } else if (param.status === "Not assessed") {
     const note = document.createElement("p");
@@ -620,10 +783,11 @@ async function loadPondDetails() {
   const data = await res.json();
   if (!res.ok) throw new Error(data.detail || "Unable to load pond details.");
 
+  document.getElementById("overview-pond-select").value = String(data.pond_id);
+  renderOverviewPond(data);
+
   const profileNotice = document.getElementById("threshold-profile-notice");
-  profileNotice.textContent = data.fish_species === "Tilapia"
-    ? "Reference values pending"
-    : "Thresholds not yet approved";
+  profileNotice.textContent = `Approved reference profile: ${data.fish_species}`;
   profileNotice.classList.remove("hidden");
 
   // Assessment Banner
@@ -708,9 +872,13 @@ function pairParameterReadings(xReadings, yReadings, maxDifferenceMs = 5 * 60 * 
 
 async function loadParameterChart() {
   const pondId = document.getElementById("monitor-pond-select").value;
-  if (!pondId) return;
-
   const emptyMessage = document.getElementById("chart-empty-message");
+  if (!pondId) {
+    emptyMessage.textContent = "Select a pond to view its recorded readings.";
+    emptyMessage.classList.remove("hidden");
+    return;
+  }
+
   emptyMessage.classList.add("hidden");
   emptyMessage.textContent = "";
   const ctx = document.getElementById("wqChart").getContext("2d");
@@ -740,22 +908,23 @@ async function loadParameterChart() {
         datasets: [{
           label: `${xParam} vs ${yParam}`,
           data: points,
-          backgroundColor: "#10b981",
-          pointRadius: 4
+          backgroundColor: "#00E5FF",
+          pointRadius: 4,
+          pointHoverRadius: 6
         }]
       };
       scales = {
         x: {
           type: "linear",
-          title: { display: true, text: `${xParam}${xUnit}`, color: "#f8fafc" },
-          ticks: { color: "#94a3b8" },
-          grid: { color: "#1e293b" }
+          title: { display: true, text: `${xParam}${xUnit}`, color: "#8A9BA8" },
+          ticks: { color: "#8A9BA8" },
+          grid: { color: "rgba(255, 255, 255, 0.08)" }
         },
         y: {
           type: "linear",
-          title: { display: true, text: `${yParam}${yUnit}`, color: "#f8fafc" },
-          ticks: { color: "#94a3b8" },
-          grid: { color: "#1e293b" }
+          title: { display: true, text: `${yParam}${yUnit}`, color: "#8A9BA8" },
+          ticks: { color: "#8A9BA8" },
+          grid: { color: "rgba(255, 255, 255, 0.08)" }
         }
       };
 
@@ -771,16 +940,16 @@ async function loadParameterChart() {
         datasets: [{
           label: paramName,
           data: readings.map(reading => reading.value),
-          borderColor: "#10b981",
-          backgroundColor: "rgba(16, 185, 129, 0.15)",
+          borderColor: "#00E5FF",
+          backgroundColor: "rgba(0, 229, 255, 0.12)",
           borderWidth: 2,
           tension: 0.3,
           fill: true
         }]
       };
       scales = {
-        x: { ticks: { color: "#94a3b8" }, grid: { color: "#1e293b" } },
-        y: { ticks: { color: "#94a3b8" }, grid: { color: "#1e293b" } }
+        x: { ticks: { color: "#8A9BA8" }, grid: { color: "rgba(255, 255, 255, 0.08)" } },
+        y: { ticks: { color: "#8A9BA8" }, grid: { color: "rgba(255, 255, 255, 0.08)" } }
       };
 
       if (readings.length === 0) {
@@ -797,7 +966,7 @@ async function loadParameterChart() {
         maintainAspectRatio: false,
         scales,
         plugins: {
-          legend: { labels: { color: "#f8fafc" } }
+          legend: { labels: { color: "#F1F5F9" } }
         }
       }
     });
@@ -1136,10 +1305,8 @@ function renderFarmSetup() {
     select.disabled = currentUser.role !== "admin";
     select.addEventListener("change", () => updatePondSpecies(pond.id, select));
     const speciesNotice = document.createElement("p");
-    speciesNotice.className = "mt-2 text-xs text-amber-300";
-    speciesNotice.textContent = pond.fish_species === "Tilapia"
-      ? "Reference values pending"
-      : "Thresholds not yet approved";
+    speciesNotice.className = "mt-2 text-xs text-emerald-300";
+    speciesNotice.textContent = "Approved reference profile";
     card.append(title, speciesLabel, select, speciesNotice);
     pondCards.appendChild(card);
   });

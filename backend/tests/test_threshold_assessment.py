@@ -1,5 +1,6 @@
 import hashlib
 import unittest
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from sqlalchemy import create_engine, inspect
@@ -8,8 +9,12 @@ from sqlalchemy.orm import Session
 from app.api.monitoring import HardwarePayload, ingest_sensor_data
 from app.core.schema_upgrade import upgrade_sqlite_schema
 from app.models.devices import Device, DeviceReading
-from app.models.monitoring import FishReferenceRange
-from app.services.assessment_engine import parameter_assessment
+from app.models.monitoring import FishReferenceRange, SensorReading
+from app.services.assessment_engine import (
+    CALCULATED_AMMONIA_PARAMETER,
+    latest_parameter_reading,
+    parameter_assessment,
+)
 from app.services.reference_seed import seed_reference_ranges
 
 
@@ -99,13 +104,13 @@ class ThresholdAssessmentTests(unittest.TestCase):
             self.assertEqual(readings[0].value, 0)
         engine.dispose()
 
-    def test_seed_loads_catfish_and_keeps_tilapia_pending(self):
+    def test_seed_loads_approved_profiles_for_both_species(self):
         engine = create_engine("sqlite:///:memory:")
         FishReferenceRange.__table__.create(bind=engine)
         with Session(engine) as db:
             seed_reference_ranges(db)
             seed_reference_ranges(db)
-            self.assertEqual(db.query(FishReferenceRange).count(), 14)
+            self.assertEqual(db.query(FishReferenceRange).count(), 16)
 
             temperature = db.query(FishReferenceRange).filter_by(
                 species="Catfish",
@@ -114,14 +119,33 @@ class ThresholdAssessmentTests(unittest.TestCase):
             self.assertEqual((temperature.safe_min, temperature.safe_max), (26, 30))
             self.assertEqual((temperature.warning_min, temperature.warning_max), (22, 36))
             self.assertTrue(temperature.sources)
+            self.assertFalse(temperature.reference_values_pending)
+            self.assertEqual(temperature.profile_status, "APPROVED")
 
             tilapia_temperature = db.query(FishReferenceRange).filter_by(
                 species="Tilapia",
                 parameter_name="Temperature",
             ).one()
-            self.assertTrue(tilapia_temperature.reference_values_pending)
-            self.assertFalse(tilapia_temperature.has_thresholds)
-            self.assertIsNone(tilapia_temperature.safe_min)
+            self.assertFalse(tilapia_temperature.reference_values_pending)
+            self.assertTrue(tilapia_temperature.has_thresholds)
+            self.assertEqual((tilapia_temperature.safe_min, tilapia_temperature.safe_max), (27, 30))
+            self.assertEqual(tilapia_temperature.profile_status, "APPROVED")
+
+            calculated_ammonia = db.query(FishReferenceRange).filter_by(
+                species="Catfish",
+                parameter_name=CALCULATED_AMMONIA_PARAMETER,
+            ).one()
+            self.assertEqual(calculated_ammonia.input_method, "calculated")
+            self.assertTrue(calculated_ammonia.has_thresholds)
+            self.assertEqual((calculated_ammonia.safe_max, calculated_ammonia.warning_max), (0.05, 0.2))
+
+            total_ammonia = db.query(FishReferenceRange).filter_by(
+                species="Catfish",
+                parameter_name="Ammonia, total",
+            ).one()
+            self.assertFalse(total_ammonia.has_thresholds)
+            self.assertFalse(total_ammonia.reference_values_pending)
+            self.assertIsNone(total_ammonia.safe_max)
 
             tds = db.query(FishReferenceRange).filter_by(
                 species="Catfish",
@@ -129,6 +153,73 @@ class ThresholdAssessmentTests(unittest.TestCase):
             ).one()
             self.assertFalse(tds.has_thresholds)
             self.assertIsNone(tds.safe_min)
+        engine.dispose()
+
+    def test_calculated_ammonia_uses_fresh_inputs_and_nh3_formula(self):
+        engine = create_engine("sqlite:///:memory:")
+        Device.__table__.create(bind=engine)
+        DeviceReading.__table__.create(bind=engine)
+        SensorReading.__table__.create(bind=engine)
+        now = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
+        with Session(engine) as db:
+            db.add_all([
+                SensorReading(
+                    pond_id=1,
+                    parameter_name="Ammonia, total",
+                    value=1.0,
+                    unit="mg/L",
+                    source_type="manual",
+                    timestamp=now,
+                ),
+                SensorReading(
+                    pond_id=1,
+                    parameter_name="pH",
+                    value=8.5,
+                    unit="pH",
+                    timestamp=now,
+                ),
+                SensorReading(
+                    pond_id=1,
+                    parameter_name="Temperature",
+                    value=28.0,
+                    unit="°C",
+                    timestamp=now,
+                ),
+            ])
+            reference = SimpleNamespace(parameter_name=CALCULATED_AMMONIA_PARAMETER)
+            reading = latest_parameter_reading(db, 1, reference, now=now)
+            self.assertAlmostEqual(reading["value"], 0.18, places=2)
+            ammonia_limits = make_reference(
+                safe_min=None,
+                safe_max=0.05,
+                warning_min=None,
+                warning_max=0.2,
+                unit="mg/L",
+            )
+            self.assertEqual(
+                parameter_assessment(ammonia_limits, reading["value"])["status"],
+                "Warning",
+            )
+
+            db.query(SensorReading).filter_by(
+                pond_id=1,
+                parameter_name="pH",
+            ).one().timestamp = now - timedelta(hours=25)
+            db.flush()
+            stale_reading = latest_parameter_reading(db, 1, reference, now=now)
+            self.assertIsNone(stale_reading["value"])
+            self.assertEqual(
+                parameter_assessment(ammonia_limits, stale_reading["value"])["status"],
+                "Incomplete",
+            )
+
+            db.query(SensorReading).filter_by(
+                pond_id=1,
+                parameter_name="pH",
+            ).delete()
+            db.flush()
+            missing_reading = latest_parameter_reading(db, 1, reference, now=now)
+            self.assertIsNone(missing_reading["value"])
         engine.dispose()
 
     def test_existing_reference_table_schema_upgrades_idempotently(self):
