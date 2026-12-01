@@ -16,7 +16,7 @@ from app.api.ponds import update_pond_assignments
 from app.core.database import Base
 from app.core.schema_upgrade import upgrade_sqlite_schema
 from app.models.devices import Device, DeviceReading
-from app.models.monitoring import FishReferenceRange, SensorReading
+from app.models.monitoring import FishReferenceRange, PondAssessment, SensorReading
 from app.models.pond import Farm, Pond
 from app.models.user import User
 from app.schemas.pond import PondUpdate
@@ -298,6 +298,11 @@ class ThresholdAssessmentTests(unittest.TestCase):
                 created_by=1,
                 last_seen_at=now - timedelta(minutes=6),
             ))
+            db.add(PondAssessment(
+                pond_id=1,
+                status="SAFE",
+                problem_description="All required readings are within safe ranges.",
+            ))
             db.commit()
 
             stale_reading = latest_parameter_reading(db, 1, temperature, now=now)
@@ -316,6 +321,8 @@ class ThresholdAssessmentTests(unittest.TestCase):
                 SimpleNamespace(id=1, role="admin", farm_id=1),
             )
             self.assertEqual(latest_status["health_status"], "DATA UNAVAILABLE")
+            self.assertEqual(latest_status["assessment"]["status"], "DATA UNAVAILABLE")
+            self.assertIn("not Safe", latest_status["assessment"]["problem_description"])
 
             offline_reading = latest_parameter_reading(db, 2, temperature, now=now)
             self.assertTrue(offline_reading["unavailable"])

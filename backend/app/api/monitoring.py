@@ -276,6 +276,20 @@ def get_pond_latest_status(
         .order_by(desc(PondAssessment.assessed_at))
         .first()
     )
+    health_status = overall_pond_health_status(parameter_statuses)
+    if latest_assessment is None or latest_assessment.status != health_status:
+        current_status_messages = {
+            "SAFE": "All current required readings are within their safe ranges.",
+            "ALERT": "One or more current readings are outside their optimal ranges.",
+            "ENDANGERED": "One or more current readings are outside critical limits.",
+            "DATA UNAVAILABLE": "Required readings are missing, stale, or unavailable; status is not Safe.",
+        }
+        latest_assessment = {
+            "status": health_status,
+            "problem_description": current_status_messages[health_status],
+            "possible_effect": None,
+            "suggested_solution": None,
+        }
 
     return {
         "pond_id": pond.id,
@@ -283,7 +297,7 @@ def get_pond_latest_status(
         "pond_name": pond.name,
         "fish_species": pond.fish_species,
         "profile_status": refs[0].profile_status if refs else None,
-        "health_status": overall_pond_health_status(parameter_statuses),
+        "health_status": health_status,
         "assessment": latest_assessment,
         "parameters": parameters_summary
     }
