@@ -337,7 +337,9 @@ class ThresholdAssessmentTests(unittest.TestCase):
             )
 
             self.assertEqual(updated.fish_species, "Tilapia")
-            self.assertEqual(db.get(Pond, pond.id).fish_species, "Tilapia")
+            pond_id = pond.id
+        with Session(engine) as reloaded_db:
+            self.assertEqual(reloaded_db.get(Pond, pond_id).fish_species, "Tilapia")
         engine.dispose()
 
     def test_calculated_ammonia_uses_fresh_inputs_and_nh3_formula(self):
