@@ -7,9 +7,14 @@ from sqlalchemy import create_engine, inspect
 from sqlalchemy.orm import Session
 
 from app.api.monitoring import HardwarePayload, ingest_sensor_data
+from app.api.ponds import update_pond_assignments
+from app.core.database import Base
 from app.core.schema_upgrade import upgrade_sqlite_schema
 from app.models.devices import Device, DeviceReading
 from app.models.monitoring import FishReferenceRange, SensorReading
+from app.models.pond import Farm, Pond
+from app.models.user import User
+from app.schemas.pond import PondUpdate
 from app.services.assessment_engine import (
     CALCULATED_AMMONIA_PARAMETER,
     latest_parameter_reading,
@@ -104,7 +109,7 @@ class ThresholdAssessmentTests(unittest.TestCase):
             self.assertEqual(readings[0].value, 0)
         engine.dispose()
 
-    def test_seed_loads_approved_profiles_for_both_species(self):
+    def test_seed_loads_species_profiles_and_pending_approvals(self):
         engine = create_engine("sqlite:///:memory:")
         FishReferenceRange.__table__.create(bind=engine)
         with Session(engine) as db:
@@ -126,18 +131,22 @@ class ThresholdAssessmentTests(unittest.TestCase):
                 species="Tilapia",
                 parameter_name="Temperature",
             ).one()
-            self.assertFalse(tilapia_temperature.reference_values_pending)
-            self.assertTrue(tilapia_temperature.has_thresholds)
-            self.assertEqual((tilapia_temperature.safe_min, tilapia_temperature.safe_max), (27, 30))
-            self.assertEqual(tilapia_temperature.profile_status, "APPROVED")
+            self.assertTrue(tilapia_temperature.reference_values_pending)
+            self.assertFalse(tilapia_temperature.has_thresholds)
+            self.assertEqual(
+                tilapia_temperature.profile_status,
+                "DRAFT - must be approved by the supervisor before the dashboard uses it",
+            )
 
             calculated_ammonia = db.query(FishReferenceRange).filter_by(
                 species="Catfish",
                 parameter_name=CALCULATED_AMMONIA_PARAMETER,
             ).one()
             self.assertEqual(calculated_ammonia.input_method, "calculated")
-            self.assertTrue(calculated_ammonia.has_thresholds)
-            self.assertEqual((calculated_ammonia.safe_max, calculated_ammonia.warning_max), (0.05, 0.2))
+            self.assertFalse(calculated_ammonia.has_thresholds)
+            self.assertTrue(calculated_ammonia.reference_values_pending)
+            self.assertIsNone(calculated_ammonia.safe_max)
+            self.assertIsNone(calculated_ammonia.warning_max)
 
             total_ammonia = db.query(FishReferenceRange).filter_by(
                 species="Catfish",
@@ -153,6 +162,41 @@ class ThresholdAssessmentTests(unittest.TestCase):
             ).one()
             self.assertFalse(tds.has_thresholds)
             self.assertIsNone(tds.safe_min)
+        engine.dispose()
+
+    def test_pond_species_update_is_persisted_in_database(self):
+        engine = create_engine("sqlite:///:memory:")
+        Base.metadata.create_all(bind=engine)
+        with Session(engine) as db:
+            admin = User(
+                username="admin",
+                hashed_password="test-hash",
+                role="admin",
+            )
+            db.add(admin)
+            db.commit()
+            farm = Farm(name="Test farm", admin_id=admin.id)
+            db.add(farm)
+            db.commit()
+            admin.farm_id = farm.id
+            pond = Pond(
+                pond_id_code="POND-001",
+                name="North pond",
+                farm_id=farm.id,
+                fish_species="Catfish",
+            )
+            db.add(pond)
+            db.commit()
+
+            updated = update_pond_assignments(
+                pond.id,
+                PondUpdate(fish_species="Tilapia"),
+                db,
+                admin,
+            )
+
+            self.assertEqual(updated.fish_species, "Tilapia")
+            self.assertEqual(db.get(Pond, pond.id).fish_species, "Tilapia")
         engine.dispose()
 
     def test_calculated_ammonia_uses_fresh_inputs_and_nh3_formula(self):
