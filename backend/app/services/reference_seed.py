@@ -38,13 +38,9 @@ def _profile_rows() -> list[dict[str, Any]]:
         profile = payload["profiles"][species_id]
         for parameter_id, parameter in profile["parameters"].items():
             parameter_name, unit, input_method = PARAMETERS[parameter_id]
-            is_pending = (
-                profile.get("status") != "APPROVED"
-                or str(parameter.get("approval", "")).startswith("PENDING")
-            )
-            thresholds = {} if is_pending else parameter
-            safe = thresholds.get("safe") or {}
-            warning = thresholds.get("warning") or {}
+            approval_pending = str(parameter.get("approval", "")).startswith("PENDING")
+            safe = parameter.get("safe") or {}
+            warning = parameter.get("warning") or {}
             reference_text = parameter.get("reference", "")
             design_note = parameter.get("design_note")
 
@@ -53,7 +49,7 @@ def _profile_rows() -> list[dict[str, Any]]:
                 "parameter_name": parameter_name,
                 "unit": parameter.get("unit", unit),
                 "input_method": input_method,
-                "has_thresholds": bool(safe or warning) and not is_pending,
+                "has_thresholds": bool(safe or warning),
                 "min_acceptable": warning.get("min"),
                 "max_acceptable": warning.get("max"),
                 "optimal_min": safe.get("min"),
@@ -73,7 +69,7 @@ def _profile_rows() -> list[dict[str, Any]]:
                 "suggested_action": parameter.get("suggested_action"),
                 "sources": _source_records(reference_text, profile.get("sources", {})),
                 "profile_status": profile["status"],
-                "reference_values_pending": is_pending,
+                "reference_values_pending": approval_pending,
             })
     return rows
 

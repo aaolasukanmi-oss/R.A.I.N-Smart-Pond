@@ -4,6 +4,7 @@ const API_BASE = ["localhost", "127.0.0.1"].includes(window.location.hostname)
 let authToken = localStorage.getItem("lcfpwqms_token") || null;
 let currentUser = null;
 let userPonds = [];
+let fishReferences = [];
 let wqChartInstance = null;
 const ESP_MAC_ADDRESS_PATTERN = /^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/;
 const ESP_CHIP_ID_PATTERN = /^[0-9A-Fa-f]{6,8}$/;
@@ -539,6 +540,7 @@ async function fetchReferences() {
   });
   if (!res.ok) throw new Error("Unable to load fish reference ranges.");
   const references = await res.json();
+  fishReferences = references;
   const tbody = document.getElementById("reference-table-body");
   tbody.replaceChildren(...references.map(reference => {
     const row = document.createElement("tr");
@@ -549,47 +551,53 @@ async function fetchReferences() {
       if (maximum === null) return `≥ ${minimum} ${reference.unit}`.trim();
       return `${minimum}–${maximum} ${reference.unit}`.trim();
     };
-    const formatWarningBand = () => {
-      if (reference.warning_min !== null && reference.safe_min !== null && reference.warning_max === null) {
-        return `${reference.warning_min} to < ${reference.safe_min} ${reference.unit}`.trim();
-      }
-      if (reference.warning_max !== null && reference.safe_max !== null && reference.warning_min === null) {
-        return `> ${reference.safe_max} to ${reference.warning_max} ${reference.unit}`.trim();
-      }
-      return formatRange(reference.warning_min, reference.warning_max);
-    };
-    const pending = reference.reference_values_pending;
-    const safe = pending ? "Reference values pending"
-      : reference.has_thresholds ? formatRange(reference.safe_min, reference.safe_max) : "No limits yet";
-    const warning = pending ? "Reference values pending"
-      : reference.has_thresholds ? formatWarningBand() : "No limits yet";
-    const danger = pending ? "Reference values pending"
-      : reference.has_thresholds
-        ? reference.warning_min !== null && reference.warning_max !== null
-          ? `Below ${reference.warning_min} or above ${reference.warning_max} ${reference.unit}`.trim()
-          : reference.warning_min !== null
-            ? `Below ${reference.warning_min} ${reference.unit}`.trim()
-            : `Above ${reference.warning_max} ${reference.unit}`.trim()
-        : "No limits yet";
+    const safe = reference.has_thresholds
+      ? formatRange(reference.safe_min, reference.safe_max)
+      : "No limits yet";
+    const warning = reference.has_thresholds
+      ? formatRange(reference.warning_min, reference.warning_max)
+      : "No limits yet";
+    const danger = reference.has_thresholds
+      ? reference.warning_min !== null && reference.warning_max !== null
+        ? `Below ${reference.warning_min} or above ${reference.warning_max} ${reference.unit}`.trim()
+        : reference.warning_min !== null
+          ? `Below ${reference.warning_min} ${reference.unit}`.trim()
+          : `Above ${reference.warning_max} ${reference.unit}`.trim()
+      : "No limits yet";
     const inputSource = {
       sensor: "Sensor",
       manual: "Manual test kit",
       calculated: "Calculated NH3"
     }[reference.input_method] || reference.input_method;
-    [reference.species, reference.parameter_name, inputSource, safe, warning, danger].forEach(value => {
+    const profileStatus = reference.profile_status === "APPROVED" ? "APPROVED" : "DRAFT";
+    [
+      reference.species,
+      profileStatus,
+      reference.parameter_name,
+      inputSource,
+      safe,
+      warning,
+      danger
+    ].forEach(value => {
       const cell = document.createElement("td");
       cell.className = "py-3 px-4";
       cell.textContent = value;
       row.appendChild(cell);
     });
+    const approvalCell = document.createElement("td");
+    approvalCell.className = "py-3 px-4";
+    approvalCell.textContent = reference.reference_values_pending
+      ? "Ammonia limits pending confirmation"
+      : "—";
+    row.appendChild(approvalCell);
     const sourceCell = document.createElement("td");
     sourceCell.className = "py-3 px-4";
     const sourceParts = [];
-    if (!pending && reference.reference_text) sourceParts.push(reference.reference_text);
+    if (reference.reference_text) sourceParts.push(reference.reference_text);
     (reference.sources || []).forEach(source => {
       sourceParts.push(`${source.title} ${source.url} ${source.note}`);
     });
-    sourceCell.textContent = pending ? "Reference values pending" : sourceParts.join(" ");
+    sourceCell.textContent = sourceParts.join(" ");
     row.appendChild(sourceCell);
     return row;
   }));
@@ -698,14 +706,15 @@ function renderParameterCard(param) {
     Warning: "border-amber-500/30 bg-amber-500/10 text-amber-200",
     Danger: "border-red-500/30 bg-red-500/10 text-red-200",
     Incomplete: "border-slate-600 bg-slate-800 text-slate-300",
-    "Reference values pending": "border-amber-500/30 bg-amber-500/10 text-amber-200",
+    Unavailable: "border-slate-600 bg-slate-800 text-slate-300",
     "Not assessed": "border-slate-700 bg-slate-800 text-slate-400"
   };
   const status = document.createElement("span");
   status.className = `inline-flex mt-3 rounded-full border px-2.5 py-1 text-xs font-bold ${statusStyles[param.status] || statusStyles["Not assessed"]}`;
   status.textContent = param.status || "Not assessed";
 
-  card.append(heading, value, status);
+  card.append(heading, value);
+  if (param.status !== "Not assessed") card.appendChild(status);
   if (param.status === "Warning" || param.status === "Danger") {
     const details = document.createElement("div");
     details.className = "mt-3 space-y-2 border-t border-slate-800 pt-3 text-xs text-slate-300";
@@ -723,6 +732,16 @@ function renderParameterCard(param) {
     addDetail("Range used", param.range_used);
     addDetail("Reason", param.reason);
     addDetail("Suggested action", param.suggested_action);
+    addDetail(
+      "Source",
+      param.input_method === "manual"
+        ? "Manual test kit"
+        : param.input_method === "calculated" ? "Calculated from test-kit and sensor readings" : "Sensor"
+    );
+    addDetail(
+      "Reading time",
+      param.timestamp ? new Date(param.timestamp).toLocaleString() : "Timestamp unavailable"
+    );
 
     if (param.reference_text || (param.sources && param.sources.length > 0)) {
       const sourceBlock = document.createElement("div");
@@ -752,6 +771,11 @@ function renderParameterCard(param) {
     }
 
     card.appendChild(details);
+  } else if (param.status === "Unavailable") {
+    const note = document.createElement("p");
+    note.className = "mt-2 text-xs text-slate-400";
+    note.textContent = "Sensor offline or latest reading is older than five minutes.";
+    card.appendChild(note);
   } else if (param.status === "Incomplete") {
     const note = document.createElement("p");
     note.className = "mt-2 text-xs text-slate-400";
@@ -759,11 +783,12 @@ function renderParameterCard(param) {
       ? "NH3 needs total ammonia, pH, and temperature readings less than 24 hours old."
       : "A reading is required before this parameter can be marked Safe.";
     card.appendChild(note);
-  } else if (param.status === "Not assessed") {
-    const note = document.createElement("p");
-    note.className = "mt-2 text-xs text-slate-400";
-    note.textContent = "No limits yet — value and trend only.";
-    card.appendChild(note);
+  }
+  if (param.reference_values_pending) {
+    const approvalNote = document.createElement("p");
+    approvalNote.className = "mt-2 text-xs text-amber-300";
+    approvalNote.textContent = "Ammonia limits pending confirmation.";
+    card.appendChild(approvalNote);
   }
   return card;
 }
@@ -787,8 +812,8 @@ async function loadPondDetails() {
   renderOverviewPond(data);
 
   const profileNotice = document.getElementById("threshold-profile-notice");
-  profileNotice.textContent = getSpeciesProfileNotice(data.fish_species);
-  profileNotice.classList.remove("hidden");
+  profileNotice.textContent = getSpeciesProfileNotice(data.profile_status);
+  profileNotice.classList.toggle("hidden", data.profile_status === "APPROVED");
 
   // Assessment Banner
   const pill = document.getElementById("assessment-status-pill");
@@ -1305,17 +1330,21 @@ function renderFarmSetup() {
     select.disabled = currentUser.role !== "admin";
     select.addEventListener("change", () => updatePondSpecies(pond.id, select));
     const speciesNotice = document.createElement("p");
-    speciesNotice.className = `mt-2 text-xs ${pond.fish_species === "Tilapia" ? "text-amber-300" : "text-emerald-300"}`;
-    speciesNotice.textContent = getSpeciesProfileNotice(pond.fish_species);
+    const speciesReference = fishReferences.find(
+      reference => reference.species === pond.fish_species
+    );
+    const profileStatus = speciesReference ? speciesReference.profile_status : null;
+    speciesNotice.className = `mt-2 text-xs ${profileStatus === "APPROVED" ? "text-emerald-300" : "text-amber-300"}`;
+    speciesNotice.textContent = profileStatus === "APPROVED"
+      ? "Approved reference profile"
+      : profileStatus ? getSpeciesProfileNotice(profileStatus) : "Reference profile unavailable";
     card.append(title, speciesLabel, select, speciesNotice);
     pondCards.appendChild(card);
   });
 }
 
-function getSpeciesProfileNotice(species) {
-  return species === "Tilapia"
-    ? "Thresholds not yet approved"
-    : "Catfish profile approved; ammonia thresholds pending confirmation";
+function getSpeciesProfileNotice(profileStatus) {
+  return profileStatus === "APPROVED" ? "" : "Thresholds not yet approved";
 }
 
 async function updatePondSpecies(pondId, select) {
