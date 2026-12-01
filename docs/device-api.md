@@ -6,24 +6,33 @@ Send sensor readings with:
 
 - **Method:** `POST`
 - **Path:** `/api/monitoring/ingest/sensor`
-- **Content-Type:** `application/json`
-- **Device authentication header:** `X-Device-Key: <device_key>`
+
+| Header | Required | Purpose |
+| --- | --- | --- |
+| `Content-Type: application/json` | Yes | Indicates a JSON request body |
+| `X-Device-Key: <device_key>` | Yes for provisioned devices | Authenticates the provisioned device |
+
+The readings endpoint does not use a dashboard `Authorization` header. The
+dashboard bearer token is used for device provisioning and pairing instead.
 
 The JSON `system_id_code` must match the provisioned device's Device ID. The
-server trims whitespace and compares the ID case-insensitively.
+server trims whitespace and compares the ID case-insensitively. The ID is in
+the JSON body, not a separate header.
 
 ## Provisioning and pairing
 
 An administrator provisions devices with `POST /api/devices/` using a dashboard
-Bearer token and a JSON body such as `{"count": 1}`. The response includes a
-`device_id`, `device_key`, and `pairing_code`. Save these credentials securely:
-the server stores a hash of the device key, and the original key is only
-returned during provisioning.
+Bearer token (`Authorization: Bearer <dashboard_token>`) and a JSON body such
+as `{"count": 1}`. `count` must be between 1 and 10; it defaults to 1. The
+response includes each device's `device_id`, `device_key`, and `pairing_code`.
+Save these credentials securely: the server stores a hash of the device key,
+and the original key is only returned during provisioning.
 
 Pair the device to a pond through `POST /api/devices/pair` using a dashboard
-Bearer token and `{"device_id": "...", "pairing_code": "...", "pond_id": 1}`.
-Pairing associates incoming readings with the pond; the readings endpoint
-accepts provisioned devices before pairing as well.
+Bearer token and a JSON body such as
+`{"device_id": "...", "pairing_code": "...", "pond_id": 1}`. The user must be
+allowed to manage the pond. Pairing associates incoming readings with the pond;
+the readings endpoint accepts a provisioned device before pairing as well.
 
 For provisioned devices, the server hashes the supplied `X-Device-Key` and
 compares it with the stored hash. Missing or incorrect keys, and revoked
@@ -31,9 +40,9 @@ devices, receive `401 Unauthorized`.
 
 ## JSON fields
 
-`system_id_code` is required. All sensor values are optional numbers; omitted
-or `null` values are not recorded. `is_demo` is optional and defaults to
-`false`.
+`system_id_code` is a required string. All sensor values are optional numbers;
+omitted or `null` values are not recorded. `is_demo` is an optional boolean
+that defaults to `false`.
 
 | Field | Unit | Meaning |
 | --- | --- | --- |
@@ -45,10 +54,17 @@ or `null` values are not recorded. `is_demo` is optional and defaults to
 | `tds_ppm` | ppm | Total dissolved solids |
 | `is_demo` | boolean | Marks readings as demo data |
 
-The API currently checks that `system_id_code` is present and that sensor
-values can be parsed as numbers. It does not enforce physical ranges, require
-at least one sensor value, or reject unknown JSON fields. The dashboard's
-device-ID entry validation is stricter than the API's ID validation.
+The request model requires `system_id_code` and validates supplied sensor
+values as numbers and `is_demo` as a boolean. Invalid or missing required body
+fields are rejected with `422`. The API does not enforce physical ranges,
+require at least one sensor value, or reject unknown JSON fields. It does not
+enforce a device-ID format; the dashboard's device-ID entry validation is
+stricter.
+
+For a provisioned device, a missing or incorrect `X-Device-Key`, or a revoked
+device, returns `401`. An ID not found as either a provisioned device or a
+legacy monitoring-system ID returns `404`. The endpoint returns `200` for a
+successfully recorded packet, including a packet with no sensor values.
 
 ## Example request
 
@@ -84,8 +100,8 @@ X-Device-Key: <DEVICE_KEY_FROM_PROVISIONING>
 }
 ```
 
-`pond_status` is `null` until a provisioned device is paired to a pond. Once
-paired, the response contains the pond's current status.
+`pond_status` is `null` while a provisioned device is not paired to a pond.
+Once paired, the response contains the pond's current status.
 
 ## Legacy monitoring-system IDs
 

@@ -22,6 +22,7 @@ from app.models.monitoring import (
 from app.services.assessment_engine import (
     evaluate_pond_health,
     latest_parameter_reading,
+    overall_pond_health_status,
     parameter_assessment,
 )
 
@@ -229,10 +230,17 @@ def get_pond_latest_status(
 
     refs = db.query(FishReferenceRange).filter(FishReferenceRange.species == pond.fish_species).all()
     parameters_summary = []
+    parameter_statuses = []
+    current_time = datetime.now(timezone.utc)
 
     for ref in refs:
-        latest = latest_parameter_reading(db, pond.id, ref)
-        assessment = parameter_assessment(ref, latest["value"])
+        latest = latest_parameter_reading(db, pond.id, ref, now=current_time)
+        assessment = parameter_assessment(
+            ref,
+            latest["value"],
+            unavailable=latest["unavailable"],
+        )
+        parameter_statuses.append(assessment["status"])
 
         parameters_summary.append({
             "parameter_name": ref.parameter_name,
@@ -246,6 +254,8 @@ def get_pond_latest_status(
             "value": latest["value"],
             "is_demo": latest["is_demo"],
             "timestamp": latest["timestamp"],
+            "source_type": latest["source_type"],
+            "reference_values_pending": ref.reference_values_pending,
             "optimal_range": assessment["safe_range"],
             "status": assessment["status"],
             "safe_range": assessment["safe_range"],
@@ -266,13 +276,28 @@ def get_pond_latest_status(
         .order_by(desc(PondAssessment.assessed_at))
         .first()
     )
+    health_status = overall_pond_health_status(parameter_statuses)
+    if latest_assessment is None or latest_assessment.status != health_status:
+        current_status_messages = {
+            "SAFE": "All current required readings are within their safe ranges.",
+            "ALERT": "One or more current readings are outside their optimal ranges.",
+            "ENDANGERED": "One or more current readings are outside critical limits.",
+            "DATA UNAVAILABLE": "Required readings are missing, stale, or unavailable; status is not Safe.",
+        }
+        latest_assessment = {
+            "status": health_status,
+            "problem_description": current_status_messages[health_status],
+            "possible_effect": None,
+            "suggested_solution": None,
+        }
 
     return {
         "pond_id": pond.id,
         "pond_id_code": pond.pond_id_code,
         "pond_name": pond.name,
         "fish_species": pond.fish_species,
-        "health_status": pond.health_status,
+        "profile_status": refs[0].profile_status if refs else None,
+        "health_status": health_status,
         "assessment": latest_assessment,
         "parameters": parameters_summary
     }
