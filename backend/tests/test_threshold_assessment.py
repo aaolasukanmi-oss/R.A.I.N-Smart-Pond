@@ -391,6 +391,18 @@ class ThresholdAssessmentTests(unittest.TestCase):
             db.query(SensorReading).filter_by(
                 pond_id=1,
                 parameter_name="pH",
+            ).one().value = 7.0
+            db.flush()
+            low_ph_reading = latest_parameter_reading(db, 1, reference, now=now)
+            self.assertAlmostEqual(low_ph_reading["value"], 0.007, places=3)
+            self.assertEqual(
+                parameter_assessment(ammonia_limits, low_ph_reading["value"])["status"],
+                "Safe",
+            )
+
+            db.query(SensorReading).filter_by(
+                pond_id=1,
+                parameter_name="pH",
             ).one().timestamp = now - timedelta(hours=25)
             db.flush()
             stale_reading = latest_parameter_reading(db, 1, reference, now=now)
@@ -407,6 +419,29 @@ class ThresholdAssessmentTests(unittest.TestCase):
             db.flush()
             missing_reading = latest_parameter_reading(db, 1, reference, now=now)
             self.assertIsNone(missing_reading["value"])
+            self.assertEqual(
+                parameter_assessment(ammonia_limits, missing_reading["value"])["status"],
+                "Incomplete",
+            )
+
+            db.add(SensorReading(
+                pond_id=1,
+                parameter_name="pH",
+                value=7.0,
+                unit="pH",
+                timestamp=now,
+            ))
+            db.query(SensorReading).filter_by(
+                pond_id=1,
+                parameter_name="Ammonia, total",
+            ).one().timestamp = now - timedelta(hours=25)
+            db.flush()
+            stale_kit_reading = latest_parameter_reading(db, 1, reference, now=now)
+            self.assertIsNone(stale_kit_reading["value"])
+            self.assertEqual(
+                parameter_assessment(ammonia_limits, stale_kit_reading["value"])["status"],
+                "Incomplete",
+            )
         engine.dispose()
 
     def test_existing_reference_table_schema_upgrades_idempotently(self):

@@ -666,7 +666,7 @@ function renderStatusBadge(status) {
   return `<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700">DATA UNAVAILABLE</span>`;
 }
 
-function renderParameterCard(param) {
+function renderParameterCard(param, parameters = []) {
   const card = document.createElement("article");
   card.className = "bg-slate-900 border border-slate-800 rounded-xl p-5";
 
@@ -715,6 +715,22 @@ function renderParameterCard(param) {
 
   card.append(heading, value);
   if (param.status !== "Not assessed") card.appendChild(status);
+  if (param.input_method === "calculated") {
+    const totalAmmonia = parameters.find(
+      item => item.parameter_name === "Ammonia, total"
+    );
+    const totalValue = document.createElement("p");
+    totalValue.className = "mt-2 text-xs text-slate-300";
+    totalValue.textContent = `Total ammonia: ${
+      totalAmmonia && totalAmmonia.value !== null
+        ? `${totalAmmonia.value} ${totalAmmonia.unit || "mg/L"}`
+        : "No reading"
+    }`;
+    const explanation = document.createElement("p");
+    explanation.className = "mt-1 text-xs text-slate-400";
+    explanation.textContent = "The toxic NH3 fraction depends on pH and temperature.";
+    card.append(totalValue, explanation);
+  }
   if (param.status === "Warning" || param.status === "Danger") {
     const details = document.createElement("div");
     details.className = "mt-3 space-y-2 border-t border-slate-800 pt-3 text-xs text-slate-300";
@@ -841,7 +857,9 @@ async function loadPondDetails() {
 
   // Render Parameter Cards
   const grid = document.getElementById("parameter-cards-grid");
-  grid.replaceChildren(...data.parameters.map(renderParameterCard));
+  grid.replaceChildren(...data.parameters.map(
+    parameter => renderParameterCard(parameter, data.parameters)
+  ));
 
   await loadParameterChart();
 }
