@@ -1050,12 +1050,14 @@ async function submitDemoSensorPacket(e) {
   const sysCodeInput = document.getElementById("sim-sys-code");
   if (!validateEspDeviceId(sysCodeInput, document.getElementById("sim-sys-code-error"))) return;
   const sysCode = sysCodeInput.value;
+  const tdsInput = document.getElementById("sim-tds").value;
   const payload = {
     system_id_code: sysCode,
     temperature: parseFloat(document.getElementById("sim-temp").value),
     ph: parseFloat(document.getElementById("sim-ph").value),
     conductivity: parseFloat(document.getElementById("sim-cond").value),
     turbidity: parseFloat(document.getElementById("sim-turb").value),
+    tds_ppm: tdsInput === "" ? null : parseFloat(tdsInput),
     is_demo: true
   };
   const deviceKey = document.getElementById("sim-api-key").value.trim();

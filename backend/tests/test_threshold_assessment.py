@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.api.monitoring import (
     HardwarePayload,
+    get_parameter_history,
     get_pond_latest_status,
     ingest_sensor_data,
 )
@@ -111,6 +112,14 @@ class ThresholdAssessmentTests(unittest.TestCase):
             self.assertEqual(len(readings), 1)
             self.assertEqual(readings[0].parameter_name, "TDS (ppm)")
             self.assertEqual(readings[0].value, 0)
+
+            missing_tds = ingest_sensor_data(
+                HardwarePayload(system_id_code="RAIN-123456"),
+                db,
+                device_key=device_key,
+            )
+            self.assertEqual(missing_tds["recorded_parameters"], [])
+            self.assertEqual(db.query(DeviceReading).count(), 1)
         engine.dispose()
 
     def test_seed_loads_species_profiles_and_pending_approvals(self):
@@ -211,6 +220,7 @@ class ThresholdAssessmentTests(unittest.TestCase):
                         system_id_code=device.device_id,
                         temperature=41,
                         ph=9.2,
+                        tds_ppm=148.5,
                         is_demo=True,
                     ),
                     db,
@@ -238,6 +248,19 @@ class ThresholdAssessmentTests(unittest.TestCase):
                     self.assertTrue(parameter["sources"])
                     self.assertTrue(parameter["timestamp"])
                     self.assertEqual(parameter["source_type"], "sensor")
+                tds = by_name["TDS (ppm)"]
+                self.assertEqual(tds["value"], 148.5)
+                self.assertEqual(tds["status"], "Not assessed")
+                history = get_parameter_history(
+                    pond.id,
+                    "TDS (ppm)",
+                    "24h",
+                    None,
+                    None,
+                    db,
+                    SimpleNamespace(id=1, role="admin", farm_id=1),
+                )
+                self.assertEqual([reading.value for reading in history], [148.5])
         engine.dispose()
 
     def test_old_sensor_reading_and_offline_device_are_unavailable(self):
