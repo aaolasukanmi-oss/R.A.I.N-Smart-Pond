@@ -787,7 +787,7 @@ async function loadPondDetails() {
   renderOverviewPond(data);
 
   const profileNotice = document.getElementById("threshold-profile-notice");
-  profileNotice.textContent = `Approved reference profile: ${data.fish_species}`;
+  profileNotice.textContent = getSpeciesProfileNotice(data.fish_species);
   profileNotice.classList.remove("hidden");
 
   // Assessment Banner
@@ -1305,11 +1305,17 @@ function renderFarmSetup() {
     select.disabled = currentUser.role !== "admin";
     select.addEventListener("change", () => updatePondSpecies(pond.id, select));
     const speciesNotice = document.createElement("p");
-    speciesNotice.className = "mt-2 text-xs text-emerald-300";
-    speciesNotice.textContent = "Approved reference profile";
+    speciesNotice.className = `mt-2 text-xs ${pond.fish_species === "Tilapia" ? "text-amber-300" : "text-emerald-300"}`;
+    speciesNotice.textContent = getSpeciesProfileNotice(pond.fish_species);
     card.append(title, speciesLabel, select, speciesNotice);
     pondCards.appendChild(card);
   });
+}
+
+function getSpeciesProfileNotice(species) {
+  return species === "Tilapia"
+    ? "Thresholds not yet approved"
+    : "Catfish profile approved; ammonia thresholds pending confirmation";
 }
 
 async function updatePondSpecies(pondId, select) {

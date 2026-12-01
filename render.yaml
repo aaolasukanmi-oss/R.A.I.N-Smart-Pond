@@ -1,6 +1,7 @@
 services:
   - type: web
     name: lcfpwqms
+    branch: main
     runtime: python
     plan: free
     region: frankfurt
