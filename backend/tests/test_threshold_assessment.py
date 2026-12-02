@@ -109,7 +109,7 @@ class ThresholdAssessmentTests(unittest.TestCase):
             self.assertEqual(readings[0].value, 0)
         engine.dispose()
 
-    def test_seed_loads_species_profiles_and_pending_approvals(self):
+    def test_seed_upserts_approved_species_profiles(self):
         engine = create_engine("sqlite:///:memory:")
         FishReferenceRange.__table__.create(bind=engine)
         with Session(engine) as db:
@@ -131,22 +131,23 @@ class ThresholdAssessmentTests(unittest.TestCase):
                 species="Tilapia",
                 parameter_name="Temperature",
             ).one()
-            self.assertTrue(tilapia_temperature.reference_values_pending)
-            self.assertFalse(tilapia_temperature.has_thresholds)
-            self.assertEqual(
-                tilapia_temperature.profile_status,
-                "DRAFT - must be approved by the supervisor before the dashboard uses it",
-            )
+            self.assertFalse(tilapia_temperature.reference_values_pending)
+            self.assertTrue(tilapia_temperature.has_thresholds)
+            self.assertEqual(tilapia_temperature.profile_status, "APPROVED")
 
             calculated_ammonia = db.query(FishReferenceRange).filter_by(
                 species="Catfish",
                 parameter_name=CALCULATED_AMMONIA_PARAMETER,
             ).one()
             self.assertEqual(calculated_ammonia.input_method, "calculated")
-            self.assertFalse(calculated_ammonia.has_thresholds)
-            self.assertTrue(calculated_ammonia.reference_values_pending)
-            self.assertIsNone(calculated_ammonia.safe_max)
-            self.assertIsNone(calculated_ammonia.warning_max)
+            self.assertTrue(calculated_ammonia.has_thresholds)
+            self.assertFalse(calculated_ammonia.reference_values_pending)
+            self.assertEqual(calculated_ammonia.safe_max, 0.05)
+            self.assertEqual(calculated_ammonia.warning_max, 0.2)
+            self.assertEqual(
+                calculated_ammonia.approval_note,
+                "Ammonia limits awaiting confirmation",
+            )
 
             total_ammonia = db.query(FishReferenceRange).filter_by(
                 species="Catfish",
@@ -162,6 +163,24 @@ class ThresholdAssessmentTests(unittest.TestCase):
             ).one()
             self.assertFalse(tds.has_thresholds)
             self.assertIsNone(tds.safe_min)
+        engine.dispose()
+
+    def test_seed_updates_existing_rows_without_duplicates(self):
+        engine = create_engine("sqlite:///:memory:")
+        FishReferenceRange.__table__.create(bind=engine)
+        with Session(engine) as db:
+            seed_reference_ranges(db)
+            seed_reference_ranges(db)
+            self.assertEqual(db.query(FishReferenceRange).count(), 16)
+            tilapia = db.query(FishReferenceRange).filter_by(
+                species="Tilapia",
+                parameter_name="Temperature",
+            ).one()
+            tilapia.safe_min = -1
+            db.commit()
+            seed_reference_ranges(db)
+            self.assertEqual(tilapia.safe_min, 27)
+            self.assertEqual(db.query(FishReferenceRange).count(), 16)
         engine.dispose()
 
     def test_pond_species_update_is_persisted_in_database(self):
@@ -281,6 +300,7 @@ class ThresholdAssessmentTests(unittest.TestCase):
         self.assertIn("safe_min", columns)
         self.assertIn("sources", columns)
         self.assertIn("reference_values_pending", columns)
+        self.assertIn("approval_note", columns)
         engine.dispose()
 
 

@@ -2,6 +2,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from sqlalchemy.dialects.postgresql import insert as postgresql_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from app.models.monitoring import FishReferenceRange
@@ -21,11 +23,10 @@ PARAMETERS = {
 SPECIES_NAMES = {"catfish": "Catfish", "tilapia": "Tilapia"}
 
 
-def _source_records(reference_text: str, sources: dict[str, Any]) -> list[dict[str, str]]:
+def _source_records(sources: dict[str, Any]) -> list[dict[str, str]]:
     return [
         {"key": key, **source}
         for key, source in sources.items()
-        if f"{key}:" in reference_text
     ]
 
 
@@ -38,22 +39,23 @@ def _profile_rows() -> list[dict[str, Any]]:
         profile = payload["profiles"][species_id]
         for parameter_id, parameter in profile["parameters"].items():
             parameter_name, unit, input_method = PARAMETERS[parameter_id]
-            is_pending = (
-                profile.get("status") != "APPROVED"
-                or str(parameter.get("approval", "")).startswith("PENDING")
-            )
-            thresholds = {} if is_pending else parameter
-            safe = thresholds.get("safe") or {}
-            warning = thresholds.get("warning") or {}
+            profile_pending = profile.get("status") != "APPROVED"
+            safe = parameter.get("safe") or {}
+            warning = parameter.get("warning") or {}
             reference_text = parameter.get("reference", "")
             design_note = parameter.get("design_note")
+            approval_note = (
+                "Ammonia limits awaiting confirmation"
+                if str(parameter.get("approval", "")).startswith("PENDING")
+                else profile.get("approval_notes")
+            )
 
             rows.append({
                 "species": species_name,
                 "parameter_name": parameter_name,
                 "unit": parameter.get("unit", unit),
                 "input_method": input_method,
-                "has_thresholds": bool(safe or warning) and not is_pending,
+                "has_thresholds": bool(safe or warning) and not profile_pending,
                 "min_acceptable": warning.get("min"),
                 "max_acceptable": warning.get("max"),
                 "optimal_min": safe.get("min"),
@@ -71,26 +73,32 @@ def _profile_rows() -> list[dict[str, Any]]:
                 "reason_warning": parameter.get("reason_warning"),
                 "reason_danger": parameter.get("reason_danger"),
                 "suggested_action": parameter.get("suggested_action"),
-                "sources": _source_records(reference_text, profile.get("sources", {})),
+                "sources": _source_records(profile.get("sources", {})),
                 "profile_status": profile["status"],
-                "reference_values_pending": is_pending,
+                "reference_values_pending": profile_pending,
+                "approval_note": approval_note,
             })
     return rows
 
 
 def seed_reference_ranges(db: Session) -> None:
     rows = _profile_rows()
-    existing = {
-        (reference.species, reference.parameter_name): reference
-        for reference in db.query(FishReferenceRange).all()
+    dialect = db.get_bind().dialect.name
+    insert = {
+        "postgresql": postgresql_insert,
+        "sqlite": sqlite_insert,
+    }.get(dialect)
+    if insert is None:
+        raise RuntimeError(f"Threshold upsert is not supported for database dialect '{dialect}'.")
+
+    statement = insert(FishReferenceRange).values(rows)
+    update_values = {
+        key: getattr(statement.excluded, key)
+        for key in rows[0]
+        if key not in {"species", "parameter_name"}
     }
-
-    for values in rows:
-        reference = existing.get((values["species"], values["parameter_name"]))
-        if reference is None:
-            db.add(FishReferenceRange(**values))
-            continue
-        for key, value in values.items():
-            setattr(reference, key, value)
-
+    db.execute(statement.on_conflict_do_update(
+        index_elements=["species", "parameter_name"],
+        set_=update_values,
+    ))
     db.commit()

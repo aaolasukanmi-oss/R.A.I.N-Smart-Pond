@@ -576,7 +576,16 @@ async function fetchReferences() {
       manual: "Manual test kit",
       calculated: "Calculated NH3"
     }[reference.input_method] || reference.input_method;
-    [reference.species, reference.parameter_name, inputSource, safe, warning, danger].forEach(value => {
+    [
+      reference.species,
+      reference.profile_status || "Unknown",
+      reference.parameter_name,
+      inputSource,
+      safe,
+      warning,
+      danger,
+      reference.approval_note || "—"
+    ].forEach(value => {
       const cell = document.createElement("td");
       cell.className = "py-3 px-4";
       cell.textContent = value;
@@ -585,11 +594,11 @@ async function fetchReferences() {
     const sourceCell = document.createElement("td");
     sourceCell.className = "py-3 px-4";
     const sourceParts = [];
-    if (!pending && reference.reference_text) sourceParts.push(reference.reference_text);
+    if (reference.reference_text) sourceParts.push(reference.reference_text);
     (reference.sources || []).forEach(source => {
       sourceParts.push(`${source.title} ${source.url} ${source.note}`);
     });
-    sourceCell.textContent = pending ? "Reference values pending" : sourceParts.join(" ");
+    sourceCell.textContent = sourceParts.join(" ") || "No source information";
     row.appendChild(sourceCell);
     return row;
   }));

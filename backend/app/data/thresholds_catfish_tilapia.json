@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "how_to_use": "One profile per species. Load each profile into the reference database. The pond's species decides which profile is used. Catfish is APPROVED, except the ammonia entry which is pending confirmation. Tilapia is a DRAFT, so show 'Thresholds not yet approved' for tilapia ponds. Ammonia: the farmer enters TOTAL ammonia from the test kit, and the dashboard calculates NH3 (see ammonia_calculation) and uses that for the status.",
+  "how_to_use": "One profile per species. Load each profile into the reference database. The pond's species decides which profile is used. Catfish and tilapia are both APPROVED. Only the catfish ammonia entry (ammonia_nh3_mg_l) is marked PENDING, because it was revised after the catfish approval. Ammonia: the farmer enters TOTAL ammonia from the test kit, and the dashboard calculates NH3 (see ammonia_calculation) and uses that for the status.",
   "profiles": {
     "catfish": {
       "status": "APPROVED",
@@ -139,7 +139,7 @@
     "tilapia": {
       "species_id": "tilapia",
       "species": "Nile tilapia (Oreochromis niloticus)",
-      "status": "DRAFT - must be approved by the supervisor before the dashboard uses it",
+      "status": "APPROVED",
       "how_to_read": "A value inside 'safe' is Safe. A value outside 'safe' but inside 'warning' is Warning. A value outside 'warning' is Danger. A sensor with no reading is Incomplete, never Safe.",
       "sources": {
         "TIL_REVIEW": {
@@ -270,7 +270,9 @@
           "reason_danger": "Water is very cloudy, so oxygen may drop, especially at night.",
           "suggested_action": "Reduce feeding and check for algae."
         }
-      }
+      },
+      "approved_at": "2026-12-02",
+      "approval_notes": "Tilapia limits approved by the supervisor (reported on 2026-12-02)."
     }
   },
   "ammonia_calculation": {
@@ -289,6 +291,7 @@
     ],
     "units_note": "Limits are mg/L as NH3-N. Check whether the test kit reports total ammonia as nitrogen (TAN) or as NH3/NH4+. If it is as NH3, multiply by 0.82 (14/17); if as NH4+, multiply by 0.78 (14/18). Confirm with the supervisor.",
     "if_missing": "If pH or temperature is missing or older than 24 hours, or the kit entry is older than 24 hours, the ammonia status is Incomplete. Never show Safe.",
-    "worked_example": "Total ammonia 1.0 mg/L, pH 8.5, 28 C gives NH3 of about 0.18 mg/L, which is Danger."
+    "worked_example": "Total ammonia 1.0 mg/L at pH 8.5 and 28 C gives NH3 of about 0.18 mg/L. With safe max 0.05 and warning max 0.2 this is Warning (not Danger). Total 1.5 mg/L at pH 8.5 and 28 C gives about 0.27 mg/L, which is Danger. Total 1.0 mg/L at pH 7.0 and 28 C gives about 0.007 mg/L, which is Safe.",
+    "boundary_rule": "A value equal to the safe max is Safe, and a value equal to the warning max is Warning. Only values above the warning max are Danger."
   }
 }

@@ -1,9 +1,12 @@
-from sqlalchemy import Column, Integer, String, Float, Boolean, ForeignKey, DateTime, Text, JSON
+from sqlalchemy import Column, Integer, String, Float, Boolean, ForeignKey, DateTime, Text, JSON, UniqueConstraint
 from datetime import datetime, timezone
 from app.core.database import Base
 
 class FishReferenceRange(Base):
     __tablename__ = "fish_reference_ranges"
+    __table_args__ = (
+        UniqueConstraint("species", "parameter_name", name="uq_fish_reference_species_parameter"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     species = Column(String, index=True, nullable=False)  # "Catfish" or "Tilapia"
@@ -31,6 +34,7 @@ class FishReferenceRange(Base):
     sources = Column(JSON, nullable=True)
     profile_status = Column(String, nullable=True)
     reference_values_pending = Column(Boolean, default=False, nullable=False)
+    approval_note = Column(Text, nullable=True)
 
 class SensorReading(Base):
     __tablename__ = "sensor_readings"
