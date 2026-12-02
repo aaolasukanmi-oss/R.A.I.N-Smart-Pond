@@ -264,6 +264,7 @@ def get_pond_latest_status(
             "timestamp": latest["timestamp"],
             "reading_source": latest["source_type"],
             "approval_note": ref.approval_note,
+            "parameter_approval_note": ref.parameter_approval_note,
             "optimal_range": assessment["safe_range"],
             "status": assessment["status"],
             "safe_range": assessment["safe_range"],
@@ -355,12 +356,71 @@ def get_fish_references(db: Session = Depends(get_db), current_user: User = Depe
 
 @router.get("/notifications")
 def get_my_notifications(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    return (
+    notifications = (
         db.query(Notification)
         .filter(Notification.user_id == current_user.id)
         .order_by(desc(Notification.created_at))
         .all()
     )
+    results = []
+    for notification in notifications:
+        pond = db.query(Pond).filter(Pond.id == notification.pond_id).first()
+        reference = None
+        if pond is not None:
+            reference = db.query(FishReferenceRange).filter(
+                FishReferenceRange.species == pond.fish_species,
+                FishReferenceRange.parameter_name == notification.affected_parameter,
+            ).first()
+
+        reading_source = notification.reading_source
+        reading_timestamp = notification.reading_timestamp
+        if reading_timestamp is None:
+            legacy_reading = db.query(SensorReading).filter(
+                SensorReading.pond_id == notification.pond_id,
+                SensorReading.parameter_name == notification.affected_parameter,
+                SensorReading.timestamp <= notification.created_at,
+            ).order_by(desc(SensorReading.timestamp)).first()
+            device_reading = (
+                db.query(DeviceReading)
+                .join(Device, Device.device_id == DeviceReading.device_id)
+                .filter(
+                    Device.pond_id == notification.pond_id,
+                    Device.status == "paired",
+                    DeviceReading.parameter_name == notification.affected_parameter,
+                    DeviceReading.timestamp <= notification.created_at,
+                )
+                .order_by(desc(DeviceReading.timestamp))
+                .first()
+            )
+            candidates = [
+                reading for reading in (legacy_reading, device_reading)
+                if reading is not None
+            ]
+            if candidates:
+                reading = max(candidates, key=lambda item: _timestamp_key(item.timestamp))
+                reading_source = reading.source_type
+                reading_timestamp = reading.timestamp
+        if reading_source is None and reference is not None:
+            reading_source = reference.input_method
+
+        result = {
+            column.name: getattr(notification, column.name)
+            for column in Notification.__table__.columns
+        }
+        result.update({
+            "unit": reference.unit if reference is not None else None,
+            "reference_text": reference.reference_text if reference is not None else None,
+            "sources": reference.sources if reference is not None else [],
+            "reading_source": reading_source,
+            "reading_timestamp": reading_timestamp,
+            "approval_note": (
+                reference.parameter_approval_note
+                if reference is not None
+                else None
+            ),
+        })
+        results.append(result)
+    return results
 
 @router.get("/historical-records/{pond_id}")
 def get_pond_historical_records(pond_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):

@@ -24,6 +24,11 @@ SCHEMA_ADDITIONS = {
         "profile_status": "VARCHAR",
         "reference_values_pending": "BOOLEAN NOT NULL DEFAULT FALSE",
         "approval_note": "TEXT",
+        "parameter_approval_note": "TEXT",
+    },
+    "notifications": {
+        "reading_source": "VARCHAR",
+        "reading_timestamp": "TIMESTAMP WITH TIME ZONE",
     },
 }
 

@@ -327,8 +327,10 @@ def evaluate_pond_health(
                 "value": reading["value"],
                 "unit": reference.unit,
                 "range": assessment["range_used"],
-                "reason": assessment["reason"] or f"{reference.parameter_name} is outside its safe range.",
-                "solution": reference.suggested_action or "Inspect pond conditions and adjust gradually.",
+                "reason": assessment["reason"],
+                "solution": reference.suggested_action,
+                "reading_source": reading["source_type"],
+                "reading_timestamp": reading["timestamp"],
             })
 
     if "Danger" in statuses:
@@ -397,6 +399,8 @@ def evaluate_pond_health(
                 recommended_range=primary["range"],
                 possible_problem=primary["reason"],
                 proposed_solution=primary["solution"],
+                reading_source=primary["reading_source"],
+                reading_timestamp=primary["reading_timestamp"],
             ))
 
         db.add(HistoricalRecord(

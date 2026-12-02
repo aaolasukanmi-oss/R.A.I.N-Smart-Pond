@@ -35,6 +35,7 @@ class FishReferenceRange(Base):
     profile_status = Column(String, nullable=True)
     reference_values_pending = Column(Boolean, default=False, nullable=False)
     approval_note = Column(Text, nullable=True)
+    parameter_approval_note = Column(Text, nullable=True)
 
 class SensorReading(Base):
     __tablename__ = "sensor_readings"
@@ -74,6 +75,8 @@ class Notification(Base):
     recommended_range = Column(String, nullable=False)
     possible_problem = Column(Text, nullable=False)
     proposed_solution = Column(Text, nullable=False)
+    reading_source = Column(String, nullable=True)
+    reading_timestamp = Column(DateTime(timezone=True), nullable=True)
     is_read = Column(Boolean, default=False)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 

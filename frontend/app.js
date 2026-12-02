@@ -4,6 +4,7 @@ const API_BASE = ["localhost", "127.0.0.1"].includes(window.location.hostname)
 let authToken = localStorage.getItem("lcfpwqms_token") || null;
 let currentUser = null;
 let userPonds = [];
+let fishReferenceRanges = [];
 let wqChartInstance = null;
 let statusRefreshTimer = null;
 let deviceStatusLookupSequence = 0;
@@ -714,6 +715,7 @@ async function fetchReferences() {
   });
   if (!res.ok) throw new Error("Unable to load fish reference ranges.");
   const references = await res.json();
+  fishReferenceRanges = references;
   const tbody = document.getElementById("reference-table-body");
   tbody.replaceChildren(...references.map(reference => {
     const row = document.createElement("tr");
@@ -759,7 +761,7 @@ async function fetchReferences() {
       safe,
       warning,
       danger,
-      reference.approval_note || "—"
+      reference.parameter_approval_note || reference.approval_note || "—"
     ].forEach(value => {
       const cell = document.createElement("td");
       cell.className = "py-3 px-4";
@@ -814,13 +816,48 @@ async function fetchNotifications() {
     const title = document.createElement("h3");
     title.className = "notification-card-title font-semibold text-white";
     title.textContent = `${item.severity}: ${item.affected_parameter}`;
-    const description = document.createElement("p");
-    description.className = "notification-card-description text-sm text-slate-300 mt-1";
-    description.textContent = item.possible_problem;
-    const solution = document.createElement("p");
-    solution.className = "notification-card-solution text-sm text-emerald-300 mt-2";
-    solution.textContent = item.proposed_solution;
-    card.append(title, description, solution);
+    const details = document.createElement("div");
+    details.className = "mt-2 space-y-1 text-sm text-slate-300";
+    [
+      ["Measured value", item.actual_reading || "Value unavailable"],
+      ["Range used", item.recommended_range || "Range unavailable"],
+      ["Reason", item.possible_problem || "Reason unavailable"],
+      ["Suggested action", item.proposed_solution || "Action unavailable"],
+      ["Source", formatReadingSource(item.reading_source)],
+      ["Reading time", formatReadingTimestamp(item.reading_timestamp)]
+    ].forEach(([label, text]) => {
+      const line = document.createElement("p");
+      const labelElement = document.createElement("strong");
+      labelElement.className = "text-slate-100";
+      labelElement.textContent = `${label}: `;
+      line.append(labelElement, document.createTextNode(text));
+      details.appendChild(line);
+    });
+
+    if (item.reference_text || (item.sources && item.sources.length > 0)) {
+      const sources = document.createElement("div");
+      sources.className = "mt-2 border-t border-slate-800 pt-2 text-xs text-slate-400";
+      if (item.reference_text) {
+        const reference = document.createElement("p");
+        reference.textContent = item.reference_text;
+        sources.appendChild(reference);
+      }
+      (item.sources || []).forEach(source => {
+        const sourceLine = document.createElement("p");
+        sourceLine.className = "mt-1";
+        const link = document.createElement("a");
+        link.href = source.url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.className = "text-cyan-300 underline";
+        link.textContent = source.title;
+        sourceLine.append(link, document.createTextNode(` — ${source.note}`));
+        sources.appendChild(sourceLine);
+      });
+      details.appendChild(sources);
+    }
+
+    card.append(title, details);
     return card;
   }));
   if (notifications.length === 0) {
@@ -842,6 +879,26 @@ function renderStatusBadge(status) {
     return `<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-800 text-slate-300 border border-slate-600">Unavailable</span>`;
   }
   return `<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700">DATA UNAVAILABLE</span>`;
+}
+
+function formatReadingSource(source, fallback) {
+  const value = source || fallback;
+  return {
+    manual: "Manual test kit",
+    calculated: "Calculated NH3",
+    sensor: "Sensor"
+  }[value] || value || "Source unavailable";
+}
+
+function formatReadingTimestamp(timestamp) {
+  if (!timestamp) return "Reading time unavailable";
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return "Reading time unavailable";
+  return `${new Intl.DateTimeFormat("en-NG", {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: "Africa/Lagos"
+  }).format(date)} (Africa/Lagos)`;
 }
 
 function renderParameterCard(param) {
@@ -892,6 +949,12 @@ function renderParameterCard(param) {
   status.textContent = param.status || "Not assessed";
 
   card.append(heading, value, status);
+  if (param.parameter_approval_note) {
+    const approvalNote = document.createElement("p");
+    approvalNote.className = "mt-2 text-xs text-amber-200";
+    approvalNote.textContent = param.parameter_approval_note;
+    card.appendChild(approvalNote);
+  }
   if (param.status === "Warning" || param.status === "Danger") {
     const details = document.createElement("div");
     details.className = "mt-3 space-y-2 border-t border-slate-800 pt-3 text-xs text-slate-300";
@@ -909,6 +972,8 @@ function renderParameterCard(param) {
     addDetail("Range used", param.range_used);
     addDetail("Reason", param.reason);
     addDetail("Suggested action", param.suggested_action);
+    addDetail("Source", formatReadingSource(param.reading_source, param.input_method));
+    addDetail("Reading time", formatReadingTimestamp(param.timestamp));
 
     if (param.reference_text || (param.sources && param.sources.length > 0)) {
       const sourceBlock = document.createElement("div");
@@ -973,8 +1038,15 @@ async function loadPondDetails(loadChart = true) {
   renderOverviewPond(data);
 
   const profileNotice = document.getElementById("threshold-profile-notice");
-  profileNotice.textContent = getSpeciesProfileNotice(data.fish_species);
-  profileNotice.classList.remove("hidden");
+  const unapprovedProfiles = [...new Set(
+    data.parameters.map(parameter => parameter.profile_status).filter(
+      profileStatus => profileStatus && profileStatus !== "APPROVED"
+    )
+  )];
+  profileNotice.textContent = unapprovedProfiles.length
+    ? `Threshold profile status: ${unapprovedProfiles.join(", ")}`
+    : "";
+  profileNotice.classList.toggle("hidden", unapprovedProfiles.length === 0);
 
   // Assessment Banner
   const pill = document.getElementById("assessment-status-pill");
@@ -1548,18 +1620,18 @@ function renderFarmSetup() {
     select.value = pond.fish_species;
     select.disabled = currentUser.role !== "admin";
     select.addEventListener("change", () => updatePondSpecies(pond.id, select));
-    const speciesNotice = document.createElement("p");
-    speciesNotice.className = `mt-2 text-xs ${pond.fish_species === "Tilapia" ? "text-amber-300" : "text-emerald-300"}`;
-    speciesNotice.textContent = getSpeciesProfileNotice(pond.fish_species);
-    card.append(title, speciesLabel, select, speciesNotice);
+    card.append(title, speciesLabel, select);
+    const profileStatus = fishReferenceRanges.find(
+      reference => reference.species === pond.fish_species
+    )?.profile_status;
+    if (profileStatus && profileStatus !== "APPROVED") {
+      const speciesNotice = document.createElement("p");
+      speciesNotice.className = "mt-2 text-xs text-amber-300";
+      speciesNotice.textContent = `Threshold profile status: ${profileStatus}`;
+      card.appendChild(speciesNotice);
+    }
     pondCards.appendChild(card);
   });
-}
-
-function getSpeciesProfileNotice(species) {
-  return species === "Tilapia"
-    ? "Thresholds not yet approved"
-    : "Catfish profile approved; ammonia thresholds pending confirmation";
 }
 
 async function updatePondSpecies(pondId, select) {

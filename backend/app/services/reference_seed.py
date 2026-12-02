@@ -44,11 +44,24 @@ def _profile_rows() -> list[dict[str, Any]]:
             warning = parameter.get("warning") or {}
             reference_text = parameter.get("reference", "")
             design_note = parameter.get("design_note")
-            approval_note = (
+            parameter_approval_note = (
                 "Ammonia limits awaiting confirmation"
                 if str(parameter.get("approval", "")).startswith("PENDING")
-                else profile.get("approval_notes")
+                else None
             )
+
+            if bool(safe or warning) and not profile_pending:
+                required_text = (
+                    parameter.get("reason_warning"),
+                    parameter.get("reason_danger"),
+                    parameter.get("suggested_action"),
+                    reference_text,
+                )
+                if not all(required_text):
+                    raise ValueError(
+                        f"Approved threshold '{species_name}/{parameter_name}' "
+                        "is missing warning, danger, action, or source text."
+                    )
 
             rows.append({
                 "species": species_name,
@@ -76,7 +89,8 @@ def _profile_rows() -> list[dict[str, Any]]:
                 "sources": _source_records(profile.get("sources", {})),
                 "profile_status": profile["status"],
                 "reference_values_pending": profile_pending,
-                "approval_note": approval_note,
+                "approval_note": profile.get("approval_notes"),
+                "parameter_approval_note": parameter_approval_note,
             })
     return rows
 
