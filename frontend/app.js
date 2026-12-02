@@ -7,6 +7,7 @@ let userPonds = [];
 let wqChartInstance = null;
 let statusRefreshTimer = null;
 let deviceStatusLookupSequence = 0;
+let cachedPairDeviceStatus = null;
 const ESP_MAC_ADDRESS_PATTERN = /^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/;
 const ESP_CHIP_ID_PATTERN = /^[0-9A-Fa-f]{6,8}$/;
 const RAIN_DEVICE_ID_PATTERN = /^RAIN-[0-9A-Fa-f]{6}$/;
@@ -15,6 +16,7 @@ const RAIN_DEVICE_ID_PATTERN = /^RAIN-[0-9A-Fa-f]{6}$/;
 window.addEventListener("DOMContentLoaded", async () => {
   setupEspDeviceIdValidation();
   setupPairDeviceStatus();
+  setupActionFormValidation();
   if (authToken) {
     await loadCurrentUser();
   }
@@ -68,10 +70,117 @@ function setupPairDeviceStatus() {
 
   input.addEventListener("input", () => {
     deviceStatusLookupSequence += 1;
+    cachedPairDeviceStatus = null;
     note.textContent = "";
     note.classList.add("hidden");
   });
-  input.addEventListener("blur", lookupPairDeviceStatus);
+  input.addEventListener("blur", () => lookupPairDeviceStatus());
+}
+
+function setupActionFormValidation() {
+  [
+    "manual-entry-form",
+    "device-pair-form",
+    "device-create-form",
+    "pond-register-form",
+    "staff-create-form"
+  ].forEach(formId => {
+    const form = document.getElementById(formId);
+    if (!form) return;
+    form.addEventListener("invalid", event => {
+      const field = event.target;
+      const label = field.closest("div")?.querySelector("label")?.textContent?.trim();
+      showFormMessage(form, `Fill in ${label || "the required field"}.`, true);
+    }, true);
+  });
+}
+
+function formMessageRegion(form) {
+  let message = form.querySelector("[data-form-message]");
+  if (!message) {
+    message = document.createElement("p");
+    message.dataset.formMessage = "true";
+    message.className = "text-sm";
+    message.setAttribute("role", "status");
+    message.setAttribute("aria-live", "polite");
+    const button = form.querySelector('button[type="submit"]');
+    if (button) button.insertAdjacentElement("afterend", message);
+    else form.appendChild(message);
+  }
+  return message;
+}
+
+function showFormMessage(form, text, isError = false) {
+  const message = formMessageRegion(form);
+  message.textContent = text;
+  message.className = `mt-2 text-sm ${isError ? "text-red-300" : "text-emerald-300"}`;
+}
+
+async function refreshAfterSavedAction(form, refresh) {
+  try {
+    await refresh();
+  } catch {
+    showFormMessage(form, "Saved, but the dashboard could not refresh. Please reload to see the latest data.", true);
+  }
+}
+
+function readableRequestError(status, detail) {
+  const description = typeof detail === "string" ? detail : "";
+  if (status === 401 || status === 403) return "You are not logged in or do not have permission. Please sign in again.";
+  if (status === 429) return "Too many attempts, wait 15 minutes.";
+  if (status === 404 && /device/i.test(description)) return "Device ID not found.";
+  if (status === 404) return "The selected pond or record was not found.";
+  if (/already exists|unique id/i.test(description)) return "Pond ID already exists.";
+  if (/pairing code/i.test(description) || /invalid device id/i.test(description)) return "Wrong pairing code or Device ID.";
+  if (status === 422) return "Please check the required fields and try again.";
+  return description || "The request could not be completed. Please try again.";
+}
+
+async function requestJson(url, options, signal) {
+  const response = await fetch(url, { ...options, signal });
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    data = {};
+  }
+  if (!response.ok) {
+    throw new Error(readableRequestError(response.status, data.detail));
+  }
+  return data;
+}
+
+async function runFormAction(form, action) {
+  const button = form.querySelector('button[type="submit"]');
+  const previousLabel = button.textContent;
+  const controller = new AbortController();
+  let timedOut = false;
+  button.disabled = true;
+  button.textContent = "Working...";
+  const wakeTimer = window.setTimeout(() => {
+    showFormMessage(form, "The server is waking up, please wait...");
+  }, 3000);
+  const timeoutTimer = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, 60000);
+
+  try {
+    const result = await action(controller.signal);
+    showFormMessage(form, "Saved");
+    return result;
+  } catch (error) {
+    const message = timedOut
+      ? "The request timed out after 60 seconds. Please check your connection and try again."
+      : error.message || "Unable to reach the server. Please try again.";
+    showFormMessage(form, message, true);
+    return null;
+  } finally {
+    window.clearTimeout(wakeTimer);
+    window.clearTimeout(timeoutTimer);
+    button.disabled = false;
+    button.textContent = previousLabel;
+  }
 }
 
 function togglePassword(inputId, btnEl) {
@@ -1045,6 +1154,7 @@ async function loadParameterChart() {
 // ==================== MANUAL ENTRY & SIMULATOR ====================
 async function submitManualEntry(e) {
   e.preventDefault();
+  const form = e.currentTarget;
   const pondId = parseInt(document.getElementById("manual-pond-id").value);
   const ammVal = document.getElementById("manual-ammonia").value;
   const doVal = document.getElementById("manual-do").value;
@@ -1056,20 +1166,23 @@ async function submitManualEntry(e) {
     is_demo: false
   };
 
-  const res = await fetch(`${API_BASE}/api/monitoring/ingest/manual`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}`
+  const data = await runFormAction(form, signal => requestJson(
+    `${API_BASE}/api/monitoring/ingest/manual`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
+      body: JSON.stringify(payload)
     },
-    body: JSON.stringify(payload)
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    alert(data.detail || "Error saving manual entry");
-    return;
-  }
-  alert(`Saved! Pond status is now: ${data.pond_status}`); document.getElementById("manual-ammonia").value = ""; document.getElementById("manual-do").value = ""; await refreshAllData(); }
+    signal
+  ));
+  if (!data) return;
+  document.getElementById("manual-ammonia").value = "";
+  document.getElementById("manual-do").value = "";
+  await refreshAllData();
+}
 
 async function submitDemoSensorPacket(e) {
   e.preventDefault();
-
   const sysCodeInput = document.getElementById("sim-sys-code");
   if (!validateEspDeviceId(sysCodeInput, document.getElementById("sim-sys-code-error"))) return;
   const sysCode = sysCodeInput.value;
@@ -1106,7 +1219,7 @@ function showDeviceFeedback(message, isError) {
   feedback.className = `text-sm ${isError ? "text-red-400" : "text-emerald-300"}`;
 }
 
-async function lookupPairDeviceStatus() {
+async function lookupPairDeviceStatus(signal) {
   const deviceId = document.getElementById("pair-device-id").value.trim().toUpperCase();
   const note = document.getElementById("pair-device-status");
   const sequence = ++deviceStatusLookupSequence;
@@ -1119,7 +1232,7 @@ async function lookupPairDeviceStatus() {
   try {
     const response = await fetch(
       `${API_BASE}/api/devices/status/${encodeURIComponent(deviceId)}`,
-      { headers: { Authorization: `Bearer ${authToken}` } }
+      { headers: { Authorization: `Bearer ${authToken}` }, signal }
     );
     const data = await response.json();
     if (!response.ok) {
@@ -1128,12 +1241,14 @@ async function lookupPairDeviceStatus() {
           note.textContent = "Device ID not found.";
           note.className = "mt-1 text-xs text-amber-200";
         }
+        cachedPairDeviceStatus = null;
         return null;
       }
       throw new Error(data.detail || "Unable to check device status.");
     }
 
     if (sequence !== deviceStatusLookupSequence) return null;
+    cachedPairDeviceStatus = { deviceId, data };
     note.textContent = data.status === "Offline" || data.status === "Never connected"
       ? "This device has not connected yet. Pair anyway?"
       : `Device status: ${data.status}.`;
@@ -1144,6 +1259,7 @@ async function lookupPairDeviceStatus() {
       note.textContent = error.message || "Unable to check device status.";
       note.className = "mt-1 text-xs text-red-300";
     }
+    if (signal) throw error;
     return null;
   }
 }
@@ -1151,39 +1267,40 @@ async function lookupPairDeviceStatus() {
 async function handlePairDevice(event) {
   event.preventDefault();
   const form = event.currentTarget;
-  const knownDeviceStatus = await lookupPairDeviceStatus();
-  if (
-    knownDeviceStatus &&
-    (knownDeviceStatus.status === "Offline" || knownDeviceStatus.status === "Never connected") &&
-    !window.confirm("This device has not connected yet. Pair anyway?")
-  ) return;
+  const deviceId = document.getElementById("pair-device-id").value.trim().toUpperCase();
   const payload = {
-    device_id: document.getElementById("pair-device-id").value.trim().toUpperCase(),
+    device_id: deviceId,
     pairing_code: document.getElementById("pairing-code").value.trim().toUpperCase(),
     pond_id: Number(document.getElementById("device-pond-id").value)
   };
-  try {
-    const response = await fetch(`${API_BASE}/api/devices/pair`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${authToken}`
+  const data = await runFormAction(form, async signal => {
+    const cached = cachedPairDeviceStatus?.deviceId === deviceId
+      ? cachedPairDeviceStatus.data
+      : await lookupPairDeviceStatus(signal);
+    if (
+      cached &&
+      (cached.status === "Offline" || cached.status === "Never connected") &&
+      !window.confirm("This device has not connected yet. Pair anyway?")
+    ) {
+      throw new Error("Pairing cancelled.");
+    }
+    return requestJson(
+      `${API_BASE}/api/devices/pair`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${authToken}`
+        },
+        body: JSON.stringify(payload)
       },
-      body: JSON.stringify(payload)
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.detail || "Unable to pair device.");
-    form.reset();
-    showDeviceFeedback(
-      data.last_reading_at
-        ? `Device ${data.device_id} paired.`
-        : "Paired, waiting for first reading.",
-      false
+      signal
     );
-    await refreshAllData();
-  } catch (error) {
-    showDeviceFeedback(error.message || "Unable to pair device.", true);
-  }
+  });
+  if (!data) return;
+  form.reset();
+  cachedPairDeviceStatus = null;
+  await refreshAllData();
 }
 
 async function handleUnpairDevice(deviceId) {
@@ -1204,28 +1321,27 @@ async function handleUnpairDevice(deviceId) {
 
 async function handleCreateDevices(event) {
   event.preventDefault();
+  const form = event.currentTarget;
   hideDeviceCredentials();
   const count = Number(document.getElementById("device-create-count").value);
-  try {
-    const response = await fetch(`${API_BASE}/api/devices/`, {
+  const data = await runFormAction(form, signal => requestJson(
+    `${API_BASE}/api/devices/`,
+    {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${authToken}`
       },
       body: JSON.stringify({ count })
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.detail || "Unable to create devices.");
-    document.getElementById("device-credentials-output").textContent = data.devices.map(device =>
-      `Device ID: ${device.device_id}\nDevice key: ${device.device_key}\nPairing code: ${device.pairing_code}`
-    ).join("\n\n");
-    document.getElementById("device-credentials").classList.remove("hidden");
-    showDeviceFeedback(`${data.devices.length} device credential set(s) created. Save them before hiding this panel.`, false);
-    await fetchDevices();
-  } catch (error) {
-    showDeviceFeedback(error.message || "Unable to create devices.", true);
-  }
+    },
+    signal
+  ));
+  if (!data) return;
+  document.getElementById("device-credentials-output").textContent = data.devices.map(device =>
+    `Device ID: ${device.device_id}\nDevice key: ${device.device_key}\nPairing code: ${device.pairing_code}`
+  ).join("\n\n");
+  document.getElementById("device-credentials").classList.remove("hidden");
+  await refreshAfterSavedAction(form, fetchDevices);
 }
 
 function hideDeviceCredentials() {
@@ -1320,6 +1436,7 @@ async function handleRegisterSystem(event) {
 
 async function handleRegisterPond(event) {
   event.preventDefault();
+  const form = event.currentTarget;
   const payload = {
     pond_id_code: document.getElementById("new-pond-code").value.trim(),
     name: document.getElementById("new-pond-name").value.trim(),
@@ -1334,44 +1451,41 @@ async function handleRegisterPond(event) {
       ? Number(document.getElementById("new-pond-farmer").value)
       : null
   };
-  try {
-    const response = await fetch(`${API_BASE}/api/ponds/`, {
+  const data = await runFormAction(form, signal => requestJson(
+    `${API_BASE}/api/ponds/`,
+    {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
       body: JSON.stringify(payload)
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.detail || "Unable to register pond.");
-    event.target.reset();
-    alert(`Pond ${data.pond_id_code} registered successfully.`);
-    await refreshAllData();
-  } catch (error) {
-    showDeviceFeedback(error.message, true);
-  }
+    },
+    signal
+  ));
+  if (!data) return;
+  form.reset();
+  await refreshAfterSavedAction(form, refreshAllData);
 }
 
 async function handleCreateStaff(event) {
   event.preventDefault();
+  const form = event.currentTarget;
   const payload = {
     full_name: document.getElementById("staff-name").value.trim(),
     username: document.getElementById("staff-username").value.trim(),
     password: document.getElementById("staff-password").value,
     role: document.getElementById("staff-role").value
   };
-  try {
-    const response = await fetch(`${API_BASE}/api/auth/create-staff`, {
+  const data = await runFormAction(form, signal => requestJson(
+    `${API_BASE}/api/auth/create-staff`,
+    {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
       body: JSON.stringify(payload)
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.detail || "Unable to create staff account.");
-    event.target.reset();
-    alert(`Staff account ${data.username} created successfully.`);
-    await fetchAdminSystemsAndStaff();
-  } catch (error) {
-    showDeviceFeedback(error.message, true);
-  }
+    },
+    signal
+  ));
+  if (!data) return;
+  form.reset();
+  await refreshAfterSavedAction(form, fetchAdminSystemsAndStaff);
 }
 
 // ==================== FARM SETUP PRESENTATION ====================

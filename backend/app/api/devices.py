@@ -199,21 +199,27 @@ def pair_device(
 
     device_id = payload.device_id.strip().upper()
     device = db.query(Device).filter(Device.device_id == device_id).with_for_update().first()
-    if device is not None and device.status == "paired":
+    if device is None:
+        db.add(PairingAttempt(user_id=current_user.id, attempted_at=now))
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Device ID not found.",
+        )
+    if device.status == "paired":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Device is already paired.")
-    if device is not None and device.status == "revoked":
+    if device.status == "revoked":
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid device ID or pairing code.")
 
     submitted_code_hash = _hash_secret(_normalize_pairing_code(payload.pairing_code))
     valid_code = (
-        device is not None
-        and device.pairing_code_hash is not None
+        device.pairing_code_hash is not None
         and hmac.compare_digest(submitted_code_hash, device.pairing_code_hash)
     )
     if not valid_code:
         db.add(PairingAttempt(user_id=current_user.id, attempted_at=now))
         db.commit()
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid device ID or pairing code.")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Wrong pairing code.")
 
     result = db.query(Device).filter(
         Device.device_id == device.device_id,
