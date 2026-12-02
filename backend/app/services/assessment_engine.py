@@ -13,9 +13,8 @@ from app.models.monitoring import (
     PondAssessment,
     SensorReading,
 )
-from app.models.pond import Pond
+from app.models.pond import Farm, MonitoringSystem, Pond
 from app.services.device_status import DEVICE_ONLINE_WINDOW, pond_device_reading_state
-from app.models.pond import MonitoringSystem, Pond
 
 
 TOTAL_AMMONIA_PARAMETER = "Ammonia, total"
@@ -114,15 +113,15 @@ def parameter_assessment(
             "reason": None,
         }
     if reference.reference_values_pending:
-    if not reference.has_thresholds:
-        return {
-            "status": "Not assessed",
-            "safe_range": None,
-            "warning_range": None,
-            "danger_range": None,
-            "range_used": None,
-            "reason": None,
-        }
+        if not reference.has_thresholds:
+            return {
+                "status": "Not assessed",
+                "safe_range": None,
+                "warning_range": None,
+                "danger_range": None,
+                "range_used": None,
+                "reason": None,
+            }
     if unavailable:
         return {
             "status": "Unavailable",
@@ -243,19 +242,7 @@ def _is_fresh(
 ) -> bool:
     if reading is None or reading.timestamp is None:
         return False
-    timestamp = (
-        reading.timestamp.replace(tzinfo=timezone.utc)
-        if reading.timestamp.tzinfo is None
-        else reading.timestamp
-    )
-    age = now - timestamp
-    return timedelta(0) <= age <= max_age
-def _is_fresh(reading, now: datetime) -> bool:
-    return reading is not None and _is_recent(
-        reading.timestamp,
-        now,
-        AMMONIA_INPUT_MAX_AGE,
-    )
+    return _is_recent(reading.timestamp, now, max_age)
 
 
 def latest_parameter_reading(
@@ -455,8 +442,6 @@ def evaluate_pond_health(
     if previous_status != health_status and primary is not None:
         recipients = set()
         if pond.farm_id:
-            from app.models.pond import Farm
-
             farm = db.query(Farm).filter(Farm.id == pond.farm_id).first()
             if farm:
                 recipients.add(farm.admin_id)
