@@ -541,7 +541,11 @@ async function fetchDevices() {
     connectionStatus.textContent = device.status || "Never connected";
     const pairingStatus = document.createElement("span");
     pairingStatus.className = "rounded-full border border-slate-700 bg-slate-800 px-2 py-0.5 text-xs font-semibold text-slate-300";
-    pairingStatus.textContent = device.pairing_status === "paired" ? "Paired" : "Not paired";
+    pairingStatus.textContent = device.pairing_status !== "paired"
+      ? "Not paired"
+      : device.last_reading_at
+        ? "Paired"
+        : "Paired, waiting for first reading";
     heading.append(deviceId, connectionStatus, pairingStatus);
     card.appendChild(heading);
 
@@ -1170,7 +1174,12 @@ async function handlePairDevice(event) {
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || "Unable to pair device.");
     form.reset();
-    showDeviceFeedback(`Device ${data.device_id} is paired to the selected pond.`, false);
+    showDeviceFeedback(
+      data.last_reading_at
+        ? `Device ${data.device_id} paired.`
+        : "Paired, waiting for first reading.",
+      false
+    );
     await refreshAllData();
   } catch (error) {
     showDeviceFeedback(error.message || "Unable to pair device.", true);

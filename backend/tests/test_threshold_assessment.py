@@ -20,7 +20,11 @@ from app.services.assessment_engine import (
     latest_parameter_reading,
     parameter_assessment,
 )
-from app.services.device_status import DEVICE_ONLINE_WINDOW, connection_status
+from app.services.device_status import (
+    DEVICE_ONLINE_WINDOW,
+    connection_status,
+    latest_device_reading,
+)
 from app.services.reference_seed import seed_reference_ranges
 
 
@@ -53,6 +57,40 @@ class ThresholdAssessmentTests(unittest.TestCase):
             connection_status(now - DEVICE_ONLINE_WINDOW - timedelta(seconds=1), now),
             "Offline",
         )
+
+    def test_device_waiting_state_ignores_readings_before_pairing(self):
+        engine = create_engine("sqlite:///:memory:")
+        Device.__table__.create(bind=engine)
+        DeviceReading.__table__.create(bind=engine)
+        paired_at = datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc)
+        with Session(engine) as db:
+            db.add(Device(
+                device_id="RAIN-123456",
+                device_key_hash="hash",
+                status="paired",
+                paired_at=paired_at,
+                created_by=1,
+            ))
+            db.add(DeviceReading(
+                device_id="RAIN-123456",
+                parameter_name="Temperature",
+                value=28,
+                unit="°C",
+                timestamp=paired_at - timedelta(seconds=1),
+            ))
+            db.commit()
+            self.assertIsNone(latest_device_reading(db, "RAIN-123456", paired_at))
+
+            db.add(DeviceReading(
+                device_id="RAIN-123456",
+                parameter_name="Temperature",
+                value=28,
+                unit="°C",
+                timestamp=paired_at + timedelta(seconds=1),
+            ))
+            db.commit()
+            self.assertIsNotNone(latest_device_reading(db, "RAIN-123456", paired_at))
+        engine.dispose()
 
     def test_catfish_temperature_boundaries(self):
         reference = make_reference()
