@@ -20,6 +20,7 @@ from app.services.assessment_engine import (
     latest_parameter_reading,
     parameter_assessment,
 )
+from app.services.device_status import DEVICE_ONLINE_WINDOW, connection_status
 from app.services.reference_seed import seed_reference_ranges
 
 
@@ -40,6 +41,19 @@ def make_reference(**overrides):
 
 
 class ThresholdAssessmentTests(unittest.TestCase):
+    def test_device_connection_status_uses_five_minute_window(self):
+        now = datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc)
+        self.assertEqual(connection_status(None, now), "Never connected")
+        self.assertEqual(connection_status(now, now), "Online")
+        self.assertEqual(
+            connection_status(now - DEVICE_ONLINE_WINDOW, now),
+            "Online",
+        )
+        self.assertEqual(
+            connection_status(now - DEVICE_ONLINE_WINDOW - timedelta(seconds=1), now),
+            "Offline",
+        )
+
     def test_catfish_temperature_boundaries(self):
         reference = make_reference()
         self.assertEqual(parameter_assessment(reference, 26)["status"], "Safe")
@@ -107,6 +121,7 @@ class ThresholdAssessmentTests(unittest.TestCase):
             self.assertEqual(len(readings), 1)
             self.assertEqual(readings[0].parameter_name, "TDS (ppm)")
             self.assertEqual(readings[0].value, 0)
+            self.assertIsNotNone(db.get(Device, "RAIN-123456").last_seen_at)
         engine.dispose()
 
     def test_seed_upserts_approved_species_profiles(self):

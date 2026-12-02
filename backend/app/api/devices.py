@@ -14,6 +14,7 @@ from app.models.devices import Device, PairingAttempt
 from app.models.pond import Farm, Pond
 from app.models.user import User
 from app.services.assessment_engine import evaluate_pond_health
+from app.services.device_status import connection_status, latest_device_reading
 
 router = APIRouter(prefix="/api/devices", tags=["Device Pairing"])
 
@@ -64,14 +65,20 @@ def _user_can_manage_pond(db: Session, user: User, pond: Pond) -> bool:
     return False
 
 
-def _device_result(device: Device) -> dict:
+def _device_result(device: Device, db: Session) -> dict:
     return {
         "device_id": device.device_id,
-        "status": device.status,
+        "status": connection_status(device.last_seen_at),
+        "pairing_status": device.status,
         "pond_id": device.pond_id,
         "farm_id": device.farm_id,
         "paired_at": device.paired_at,
         "last_seen_at": device.last_seen_at,
+        "last_reading_at": latest_device_reading(
+            db,
+            device.device_id,
+            device.paired_at if device.status == "paired" else None,
+        ),
     }
 
 
@@ -139,7 +146,7 @@ def list_devices(
     } if pond_ids else {}
     return [
         {
-            **_device_result(device),
+            **_device_result(device, db),
             "pond_name": ponds[device.pond_id].name if device.pond_id in ponds else None,
             "pond_code": ponds[device.pond_id].pond_id_code if device.pond_id in ponds else None,
             "pairing_code_available": device.pairing_code_hash is not None,
@@ -147,6 +154,20 @@ def list_devices(
         }
         for device in devices
     ]
+
+
+@router.get("/status/{device_id}")
+def get_device_status(
+    device_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    device = db.query(Device).filter(
+        Device.device_id == device_id.strip().upper()
+    ).first()
+    if device is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Device ID not found.")
+    return _device_result(device, db)
 
 
 @router.post("/pair")
@@ -214,7 +235,7 @@ def pair_device(
     device = db.query(Device).filter(Device.device_id == device.device_id).first()
     evaluate_pond_health(pond, db)
     db.refresh(device)
-    return _device_result(device)
+    return _device_result(device, db)
 
 
 @router.delete("/{device_id}")

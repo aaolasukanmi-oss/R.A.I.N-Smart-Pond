@@ -5,6 +5,8 @@ let authToken = localStorage.getItem("lcfpwqms_token") || null;
 let currentUser = null;
 let userPonds = [];
 let wqChartInstance = null;
+let statusRefreshTimer = null;
+let deviceStatusLookupSequence = 0;
 const ESP_MAC_ADDRESS_PATTERN = /^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/;
 const ESP_CHIP_ID_PATTERN = /^[0-9A-Fa-f]{6,8}$/;
 const RAIN_DEVICE_ID_PATTERN = /^RAIN-[0-9A-Fa-f]{6}$/;
@@ -12,6 +14,7 @@ const RAIN_DEVICE_ID_PATTERN = /^RAIN-[0-9A-Fa-f]{6}$/;
 // ==================== INITIALIZATION ====================
 window.addEventListener("DOMContentLoaded", async () => {
   setupEspDeviceIdValidation();
+  setupPairDeviceStatus();
   if (authToken) {
     await loadCurrentUser();
   }
@@ -56,6 +59,19 @@ function togglePasswordVisibility(inputId, btnEl) {
   if (btnEl) {
     btnEl.setAttribute("aria-pressed", String(show));
   }
+}
+
+function setupPairDeviceStatus() {
+  const input = document.getElementById("pair-device-id");
+  const note = document.getElementById("pair-device-status");
+  if (!input || !note) return;
+
+  input.addEventListener("input", () => {
+    deviceStatusLookupSequence += 1;
+    note.textContent = "";
+    note.classList.add("hidden");
+  });
+  input.addEventListener("blur", lookupPairDeviceStatus);
 }
 
 function togglePassword(inputId, btnEl) {
@@ -228,6 +244,18 @@ async function loadCurrentUser() {
   document.getElementById("admin-existing-management").classList.toggle("hidden", !isAdmin);
 
   await refreshAllData();
+  if (!statusRefreshTimer) {
+    statusRefreshTimer = window.setInterval(async () => {
+      if (!authToken || document.hidden) return;
+      try {
+        await refreshStatusViews();
+      } catch (error) {
+        const errorBox = document.getElementById("dashboard-error");
+        errorBox.textContent = `Unable to refresh device and pond status: ${error.message}`;
+        errorBox.classList.remove("hidden");
+      }
+    }, 30000);
+  }
 }
 
 function logout() {
@@ -274,7 +302,18 @@ async function refreshAllData() {
   }
 }
 
-async function fetchPonds() {
+async function refreshStatusViews() {
+  const monitorSelect = document.getElementById("monitor-pond-select");
+  const selectedPondId = monitorSelect.value;
+  await fetchPonds(false);
+  await fetchDevices();
+  if (selectedPondId && userPonds.some(pond => String(pond.id) === selectedPondId)) {
+    monitorSelect.value = selectedPondId;
+    await loadPondDetails(false);
+  }
+}
+
+async function fetchPonds(loadSelectedDetails = true) {
   const res = await fetch(`${API_BASE}/api/ponds/`, { headers: { Authorization: `Bearer ${authToken}` }
   });
   const data = await res.json();
@@ -351,9 +390,9 @@ async function fetchPonds() {
     });
   }
 
-  if (userPonds.length > 0) {
+  if (userPonds.length > 0 && loadSelectedDetails) {
     await loadPondDetails();
-  } else {
+  } else if (userPonds.length === 0) {
     renderOverviewPond(null);
     await loadParameterChart();
   }
@@ -472,7 +511,7 @@ async function fetchDevices() {
   if (!response.ok) throw new Error(data.detail || "Unable to load devices.");
 
   document.getElementById("overview-paired-device-count").textContent =
-    data.filter(device => device.status === "paired").length;
+    data.filter(device => device.pairing_status === "paired").length;
 
   const list = document.getElementById("devices-list");
   list.replaceChildren();
@@ -495,12 +534,15 @@ async function fetchDevices() {
     const deviceId = document.createElement("strong");
     deviceId.className = "font-mono text-white";
     deviceId.textContent = device.device_id;
-    const status = document.createElement("span");
-    status.className = device.status === "paired"
+    const connectionStatus = document.createElement("span");
+    connectionStatus.className = device.status === "Online"
       ? "rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-xs font-semibold text-emerald-300"
-      : "rounded-full border border-slate-700 bg-slate-800 px-2 py-0.5 text-xs font-semibold text-slate-300";
-    status.textContent = device.status === "paired" ? "Paired" : "Not paired";
-    heading.append(deviceId, status);
+      : "rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-xs font-semibold text-amber-200";
+    connectionStatus.textContent = device.status || "Never connected";
+    const pairingStatus = document.createElement("span");
+    pairingStatus.className = "rounded-full border border-slate-700 bg-slate-800 px-2 py-0.5 text-xs font-semibold text-slate-300";
+    pairingStatus.textContent = device.pairing_status === "paired" ? "Paired" : "Not paired";
+    heading.append(deviceId, connectionStatus, pairingStatus);
     card.appendChild(heading);
 
     const details = document.createElement("p");
@@ -510,10 +552,21 @@ async function fetchDevices() {
       : "Pond: —";
     const lastSeen = document.createElement("p");
     lastSeen.className = "mt-1 text-xs text-slate-400";
-    lastSeen.textContent = `Last seen: ${device.last_seen_at ? new Date(device.last_seen_at).toLocaleString() : "Never"}`;
+    if (device.last_seen_at) {
+      const lastSeenDate = new Date(device.last_seen_at);
+      const minutesAgo = Math.max(0, Math.floor((Date.now() - lastSeenDate.getTime()) / 60000));
+      const localTime = new Intl.DateTimeFormat("en-NG", {
+        dateStyle: "medium",
+        timeStyle: "short",
+        timeZone: "Africa/Lagos"
+      }).format(lastSeenDate);
+      lastSeen.textContent = `Last seen ${minutesAgo} minutes ago (${localTime}, Africa/Lagos)`;
+    } else {
+      lastSeen.textContent = "Last seen: Never";
+    }
     card.append(details, lastSeen);
 
-    if (device.status === "paired") {
+    if (device.pairing_status === "paired") {
       const removeButton = document.createElement("button");
       removeButton.type = "button";
       removeButton.className = "mt-3 rounded border border-red-500/30 px-3 py-1 text-xs font-semibold text-red-300 hover:bg-red-500/10";
@@ -783,7 +836,7 @@ async function inspectPond(pondId) {
   await loadPondDetails();
 }
 
-async function loadPondDetails() {
+async function loadPondDetails(loadChart = true) {
   const pondId = document.getElementById("monitor-pond-select").value;
   if (!pondId) return;
 
@@ -827,7 +880,7 @@ async function loadPondDetails() {
   const grid = document.getElementById("parameter-cards-grid");
   grid.replaceChildren(...data.parameters.map(renderParameterCard));
 
-  await loadParameterChart();
+  if (loadChart) await loadParameterChart();
 }
 
 function updateChartMode() {
@@ -1049,9 +1102,57 @@ function showDeviceFeedback(message, isError) {
   feedback.className = `text-sm ${isError ? "text-red-400" : "text-emerald-300"}`;
 }
 
+async function lookupPairDeviceStatus() {
+  const deviceId = document.getElementById("pair-device-id").value.trim().toUpperCase();
+  const note = document.getElementById("pair-device-status");
+  const sequence = ++deviceStatusLookupSequence;
+  if (!deviceId) {
+    note.textContent = "";
+    note.classList.add("hidden");
+    return null;
+  }
+
+  try {
+    const response = await fetch(
+      `${API_BASE}/api/devices/status/${encodeURIComponent(deviceId)}`,
+      { headers: { Authorization: `Bearer ${authToken}` } }
+    );
+    const data = await response.json();
+    if (!response.ok) {
+      if (response.status === 404) {
+        if (sequence === deviceStatusLookupSequence) {
+          note.textContent = "Device ID not found.";
+          note.className = "mt-1 text-xs text-amber-200";
+        }
+        return null;
+      }
+      throw new Error(data.detail || "Unable to check device status.");
+    }
+
+    if (sequence !== deviceStatusLookupSequence) return null;
+    note.textContent = data.status === "Offline" || data.status === "Never connected"
+      ? "This device has not connected yet. Pair anyway?"
+      : `Device status: ${data.status}.`;
+    note.className = `mt-1 text-xs ${data.status === "Online" ? "text-emerald-300" : "text-amber-200"}`;
+    return data;
+  } catch (error) {
+    if (sequence === deviceStatusLookupSequence) {
+      note.textContent = error.message || "Unable to check device status.";
+      note.className = "mt-1 text-xs text-red-300";
+    }
+    return null;
+  }
+}
+
 async function handlePairDevice(event) {
   event.preventDefault();
   const form = event.currentTarget;
+  const knownDeviceStatus = await lookupPairDeviceStatus();
+  if (
+    knownDeviceStatus &&
+    (knownDeviceStatus.status === "Offline" || knownDeviceStatus.status === "Never connected") &&
+    !window.confirm("This device has not connected yet. Pair anyway?")
+  ) return;
   const payload = {
     device_id: document.getElementById("pair-device-id").value.trim().toUpperCase(),
     pairing_code: document.getElementById("pairing-code").value.trim().toUpperCase(),
