@@ -17,6 +17,7 @@ from app.models.user import User
 from app.schemas.pond import PondCreate, PondUpdate
 from app.services.assessment_engine import (
     CALCULATED_AMMONIA_PARAMETER,
+    evaluate_pond_health,
     latest_parameter_reading,
     parameter_assessment,
 )
@@ -92,6 +93,61 @@ class ThresholdAssessmentTests(unittest.TestCase):
             self.assertIsNotNone(latest_device_reading(db, "RAIN-123456", paired_at))
         engine.dispose()
 
+    def test_paired_pond_becomes_unavailable_when_device_reading_is_stale(self):
+        engine = create_engine("sqlite:///:memory:")
+        Base.metadata.create_all(bind=engine)
+        with Session(engine) as db:
+            admin = User(username="admin", hashed_password="hash", role="admin")
+            db.add(admin)
+            db.commit()
+            farm = Farm(name="Test farm", admin_id=admin.id)
+            db.add(farm)
+            db.commit()
+            pond = Pond(
+                pond_id_code="POND-001",
+                name="North pond",
+                farm_id=farm.id,
+                fish_species="Catfish",
+                health_status="SAFE",
+            )
+            db.add(pond)
+            db.commit()
+            paired_at = datetime.now(timezone.utc) - timedelta(hours=1)
+            device = Device(
+                device_id="RAIN-123456",
+                device_key_hash="hash",
+                status="paired",
+                pond_id=pond.id,
+                paired_at=paired_at,
+                created_by=admin.id,
+            )
+            db.add(device)
+            db.add(DeviceReading(
+                device_id=device.device_id,
+                parameter_name="Temperature",
+                value=28,
+                unit="°C",
+                timestamp=datetime.now(timezone.utc) - timedelta(minutes=6),
+            ))
+            db.commit()
+
+            evaluate_pond_health(pond, db)
+            self.assertEqual(pond.health_status, "Unavailable")
+            stale_temperature = latest_parameter_reading(
+                db,
+                pond.id,
+                SimpleNamespace(parameter_name="Temperature"),
+            )
+            self.assertIsNone(stale_temperature["value"])
+
+            db.query(DeviceReading).filter_by(device_id=device.device_id).one().timestamp = (
+                datetime.now(timezone.utc)
+            )
+            db.commit()
+            evaluate_pond_health(pond, db)
+            self.assertNotEqual(pond.health_status, "Unavailable")
+        engine.dispose()
+
     def test_catfish_temperature_boundaries(self):
         reference = make_reference()
         self.assertEqual(parameter_assessment(reference, 26)["status"], "Safe")
@@ -129,6 +185,10 @@ class ThresholdAssessmentTests(unittest.TestCase):
         self.assertEqual(parameter_assessment(ammonia, 0.1)["status"], "Safe")
         self.assertEqual(parameter_assessment(ammonia, 0.5)["status"], "Warning")
         self.assertEqual(parameter_assessment(ammonia, 1.01)["status"], "Danger")
+        uncalibrated = make_reference(has_thresholds=False)
+        self.assertEqual(parameter_assessment(uncalibrated, None)["status"], "Incomplete")
+        self.assertEqual(parameter_assessment(uncalibrated, 12)["status"], "Not assessed")
+
 
     def test_optional_tds_request_field(self):
         payload = HardwarePayload(system_id_code="RAIN-123456", tds_ppm=125.5)

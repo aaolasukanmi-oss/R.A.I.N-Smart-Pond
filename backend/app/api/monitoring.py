@@ -24,6 +24,7 @@ from app.services.assessment_engine import (
     latest_parameter_reading,
     parameter_assessment,
 )
+from app.services.device_status import DEVICE_ONLINE_WINDOW, pond_device_reading_state
 
 router = APIRouter(prefix="/api/monitoring", tags=["Water Quality Monitoring & Assessments"])
 
@@ -227,12 +228,27 @@ def get_pond_latest_status(
     if not _can_access_pond(db, current_user, pond):
         raise HTTPException(status_code=404, detail="Pond not found.")
 
+    evaluate_pond_health(pond, db, record_repeated_assessment=False)
+    has_paired_device, last_device_reading_at = pond_device_reading_state(db, pond.id)
+    now = datetime.now(timezone.utc)
+    normalized_device_reading_at = (
+        last_device_reading_at.replace(tzinfo=timezone.utc)
+        if last_device_reading_at is not None and last_device_reading_at.tzinfo is None
+        else last_device_reading_at
+    )
+    device_is_quiet = has_paired_device and (
+        normalized_device_reading_at is None
+        or not timedelta(0) <= now - normalized_device_reading_at <= DEVICE_ONLINE_WINDOW
+    )
+
     refs = db.query(FishReferenceRange).filter(FishReferenceRange.species == pond.fish_species).all()
     parameters_summary = []
 
     for ref in refs:
         latest = latest_parameter_reading(db, pond.id, ref)
         assessment = parameter_assessment(ref, latest["value"])
+        if device_is_quiet and ref.input_method in {"sensor", "calculated"}:
+            assessment = parameter_assessment(ref, None)
 
         parameters_summary.append({
             "parameter_name": ref.parameter_name,
@@ -246,6 +262,8 @@ def get_pond_latest_status(
             "value": latest["value"],
             "is_demo": latest["is_demo"],
             "timestamp": latest["timestamp"],
+            "reading_source": latest["source_type"],
+            "approval_note": ref.approval_note,
             "optimal_range": assessment["safe_range"],
             "status": assessment["status"],
             "safe_range": assessment["safe_range"],
@@ -273,6 +291,7 @@ def get_pond_latest_status(
         "pond_name": pond.name,
         "fish_species": pond.fish_species,
         "health_status": pond.health_status,
+        "last_device_reading_at": last_device_reading_at,
         "assessment": latest_assessment,
         "parameters": parameters_summary
     }

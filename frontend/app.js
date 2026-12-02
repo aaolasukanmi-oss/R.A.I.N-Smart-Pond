@@ -435,7 +435,9 @@ async function fetchPonds(loadSelectedDetails = true) {
   document.getElementById("kpi-safe").textContent = userPonds.filter(p => p.health_status === "SAFE").length;
   document.getElementById("kpi-alert").textContent = userPonds.filter(p => p.health_status === "ALERT").length;
   document.getElementById("kpi-endangered").textContent = userPonds.filter(p => p.health_status === "ENDANGERED").length;
-  const unavailablePondCount = userPonds.filter(p => p.health_status === "DATA UNAVAILABLE").length;
+  const unavailablePondCount = userPonds.filter(p =>
+    p.health_status === "DATA UNAVAILABLE" || p.health_status === "Unavailable"
+  ).length;
   document.getElementById("kpi-unavailable").textContent = unavailablePondCount > 0 ? unavailablePondCount : "-";
 
   // Populate Pond Health Overview Table
@@ -518,7 +520,7 @@ function renderOverviewPond(data) {
   const readingValue = document.getElementById("overview-latest-value");
   const readingMeta = document.getElementById("overview-latest-meta");
 
-  const supportedStatuses = ["SAFE", "ALERT", "ENDANGERED", "DATA UNAVAILABLE"];
+  const supportedStatuses = ["SAFE", "ALERT", "ENDANGERED", "DATA UNAVAILABLE", "Unavailable"];
   const status = data && supportedStatuses.includes(data.health_status)
     ? data.health_status
     : "DATA UNAVAILABLE";
@@ -532,12 +534,19 @@ function renderOverviewPond(data) {
     SAFE: "The latest stored assessment is Safe. Open the full view to inspect its readings and profile notice.",
     ALERT: "The latest stored assessment reports an alert. Open the full view for measured values and suggested actions.",
     ENDANGERED: "The latest stored assessment reports danger. Open the full view for measured values and suggested actions.",
-    "DATA UNAVAILABLE": "No usable assessment is available. The scene remains neutral; missing data is never shown as Safe."
+    "DATA UNAVAILABLE": "No usable assessment is available. The scene remains neutral; missing data is never shown as Safe.",
+    "Unavailable": "No paired-device reading has arrived within five minutes."
   };
 
   statusElement.textContent = status;
   statusElement.className = `overview-status-pill ${statusClasses[status]}`;
-  statusNote.textContent = statusNotes[status];
+  statusNote.textContent = status === "Unavailable" && data && data.last_device_reading_at
+    ? `${statusNotes[status]} Last reading: ${new Intl.DateTimeFormat("en-NG", {
+      dateStyle: "medium",
+      timeStyle: "short",
+      timeZone: "Africa/Lagos"
+    }).format(new Date(data.last_device_reading_at))} (Africa/Lagos).`
+    : statusNotes[status];
   scene.className = `overview-pond-scene ${statusClasses[status]}`;
   inspectButton.disabled = !data;
 
@@ -829,6 +838,8 @@ function renderStatusBadge(status) {
     return `<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-500/15 text-amber-400 border border-amber-500/30">ALERT</span>`;
   } else if (status === "ENDANGERED") {
     return `<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-red-500/15 text-red-400 border border-red-500/30">ENDANGERED</span>`;
+  } else if (status === "Unavailable") {
+    return `<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-800 text-slate-300 border border-slate-600">Unavailable</span>`;
   }
   return `<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700">DATA UNAVAILABLE</span>`;
 }
