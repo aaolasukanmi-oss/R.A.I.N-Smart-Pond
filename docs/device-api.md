@@ -12,6 +12,20 @@ devices.
 | Content type | `application/json` |
 
 Required header for provisioned devices:
+- **Method:** `POST`
+- **Path:** `/api/monitoring/ingest/sensor`
+
+| Header | Required | Purpose |
+| --- | --- | --- |
+| `Content-Type: application/json` | Yes | Indicates a JSON request body |
+| `X-Device-Key: <device_key>` | Yes for provisioned devices | Authenticates the provisioned device |
+
+The readings endpoint does not use a dashboard `Authorization` header. The
+dashboard bearer token is used for device provisioning and pairing instead.
+
+The JSON `system_id_code` must match the provisioned device's Device ID. The
+server trims whitespace and compares the ID case-insensitively. The ID is in
+the JSON body, not a separate header.
 
 ```http
 X-Device-Key: <device-key>
@@ -41,6 +55,18 @@ The status lookup endpoint returns `404` with `Device ID not found` if the ID
 does not identify a provisioned device. Every valid authenticated request from
 a provisioned device updates `last_seen_at`, including requests from a device
 that has not yet been paired.
+An administrator provisions devices with `POST /api/devices/` using a dashboard
+Bearer token (`Authorization: Bearer <dashboard_token>`) and a JSON body such
+as `{"count": 1}`. `count` must be between 1 and 10; it defaults to 1. The
+response includes each device's `device_id`, `device_key`, and `pairing_code`.
+Save these credentials securely: the server stores a hash of the device key,
+and the original key is only returned during provisioning.
+
+Pair the device to a pond through `POST /api/devices/pair` using a dashboard
+Bearer token and a JSON body such as
+`{"device_id": "...", "pairing_code": "...", "pond_id": 1}`. The user must be
+allowed to manage the pond. Pairing associates incoming readings with the pond;
+the readings endpoint accepts a provisioned device before pairing as well.
 
 After pairing, `last_reading_at` remains `null` until the device sends its first
 reading for that pairing. The dashboard labels this state
@@ -53,6 +79,9 @@ dashboard can show when data was last received. Device and pond statuses
 refresh automatically while the dashboard is open.
 
 ## JSON fields and units
+`system_id_code` is a required string. All sensor values are optional numbers;
+omitted or `null` values are not recorded. `is_demo` is an optional boolean
+that defaults to `false`.
 
 The request body is a JSON object:
 
@@ -82,6 +111,17 @@ or maximum ranges, or apply validation to unknown fields.
   cannot be parsed as a number with `422 Unprocessable Entity`.
 
 Do not use a dashboard password or bearer token as `X-Device-Key`.
+The request model requires `system_id_code` and validates supplied sensor
+values as numbers and `is_demo` as a boolean. Invalid or missing required body
+fields are rejected with `422`. The API does not enforce physical ranges,
+require at least one sensor value, or reject unknown JSON fields. It does not
+enforce a device-ID format; the dashboard's device-ID entry validation is
+stricter.
+
+For a provisioned device, a missing or incorrect `X-Device-Key`, or a revoked
+device, returns `401`. An ID not found as either a provisioned device or a
+legacy monitoring-system ID returns `404`. The endpoint returns `200` for a
+successfully recorded packet, including a packet with no sensor values.
 
 ## Example request
 
@@ -215,6 +255,8 @@ is cleared, an administrator must issue a new pairing code before pairing the
 device again.
 
 ## Legacy monitoring-system fallback
+`pond_status` is `null` while a provisioned device is not paired to a pond.
+Once paired, the response contains the pond's current status.
 
 If no provisioned `Device` matches `system_id_code`, the endpoint searches for
 a legacy `MonitoringSystem` with the same uppercase ID. A legacy system must

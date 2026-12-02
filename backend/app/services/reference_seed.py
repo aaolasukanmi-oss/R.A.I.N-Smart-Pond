@@ -40,6 +40,7 @@ def _profile_rows() -> list[dict[str, Any]]:
         for parameter_id, parameter in profile["parameters"].items():
             parameter_name, unit, input_method = PARAMETERS[parameter_id]
             profile_pending = profile.get("status") != "APPROVED"
+            approval_pending = str(parameter.get("approval", "")).startswith("PENDING")
             safe = parameter.get("safe") or {}
             warning = parameter.get("warning") or {}
             reference_text = parameter.get("reference", "")
@@ -69,6 +70,7 @@ def _profile_rows() -> list[dict[str, Any]]:
                 "unit": parameter.get("unit", unit),
                 "input_method": input_method,
                 "has_thresholds": bool(safe or warning) and not profile_pending,
+                "has_thresholds": bool(safe or warning),
                 "min_acceptable": warning.get("min"),
                 "max_acceptable": warning.get("max"),
                 "optimal_min": safe.get("min"),
@@ -91,6 +93,7 @@ def _profile_rows() -> list[dict[str, Any]]:
                 "reference_values_pending": profile_pending,
                 "approval_note": profile.get("approval_notes"),
                 "parameter_approval_note": parameter_approval_note,
+                "reference_values_pending": approval_pending,
             })
     return rows
 

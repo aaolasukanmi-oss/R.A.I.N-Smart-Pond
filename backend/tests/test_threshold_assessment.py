@@ -12,6 +12,17 @@ from app.core.database import Base
 from app.core.schema_upgrade import upgrade_sqlite_schema
 from app.models.devices import Device, DeviceReading
 from app.models.monitoring import FishReferenceRange, Notification, SensorReading
+from app.api.monitoring import (
+    HardwarePayload,
+    get_parameter_history,
+    get_pond_latest_status,
+    ingest_sensor_data,
+)
+from app.api.ponds import update_pond_assignments
+from app.core.database import Base
+from app.core.schema_upgrade import upgrade_sqlite_schema
+from app.models.devices import Device, DeviceReading
+from app.models.monitoring import FishReferenceRange, PondAssessment, SensorReading
 from app.models.pond import Farm, Pond
 from app.models.user import User
 from app.schemas.pond import PondCreate, PondUpdate
@@ -220,6 +231,14 @@ class ThresholdAssessmentTests(unittest.TestCase):
             self.assertEqual(readings[0].parameter_name, "TDS (ppm)")
             self.assertEqual(readings[0].value, 0)
             self.assertIsNotNone(db.get(Device, "RAIN-123456").last_seen_at)
+
+            missing_tds = ingest_sensor_data(
+                HardwarePayload(system_id_code="RAIN-123456"),
+                db,
+                device_key=device_key,
+            )
+            self.assertEqual(missing_tds["recorded_parameters"], [])
+            self.assertEqual(db.query(DeviceReading).count(), 1)
         engine.dispose()
 
     def test_seed_upserts_approved_species_profiles(self):
@@ -247,6 +266,12 @@ class ThresholdAssessmentTests(unittest.TestCase):
             self.assertFalse(tilapia_temperature.reference_values_pending)
             self.assertTrue(tilapia_temperature.has_thresholds)
             self.assertEqual(tilapia_temperature.profile_status, "APPROVED")
+            self.assertEqual((tilapia_temperature.safe_min, tilapia_temperature.safe_max), (27, 30))
+            self.assertEqual((tilapia_temperature.warning_min, tilapia_temperature.warning_max), (24, 35))
+            self.assertEqual(
+                tilapia_temperature.profile_status,
+                "DRAFT - must be approved by the supervisor before the dashboard uses it",
+            )
 
             calculated_ammonia = db.query(FishReferenceRange).filter_by(
                 species="Catfish",
@@ -262,6 +287,15 @@ class ThresholdAssessmentTests(unittest.TestCase):
                 "Ammonia limits awaiting confirmation",
             )
             self.assertEqual(calculated_ammonia.profile_status, "APPROVED")
+            self.assertTrue(calculated_ammonia.reference_values_pending)
+            self.assertEqual((calculated_ammonia.safe_max, calculated_ammonia.warning_max), (0.05, 0.2))
+
+            catfish_temperature = db.query(FishReferenceRange).filter_by(
+                species="Catfish",
+                parameter_name="Temperature",
+            ).one()
+            self.assertEqual(parameter_assessment(catfish_temperature, 35.5)["status"], "Warning")
+            self.assertEqual(parameter_assessment(tilapia_temperature, 35.5)["status"], "Danger")
 
             total_ammonia = db.query(FishReferenceRange).filter_by(
                 species="Catfish",
@@ -295,6 +329,154 @@ class ThresholdAssessmentTests(unittest.TestCase):
             seed_reference_ranges(db)
             self.assertEqual(tilapia.safe_min, 27)
             self.assertEqual(db.query(FishReferenceRange).count(), 16)
+    def test_demo_packet_applies_draft_species_thresholds_and_returns_reasons(self):
+        engine = create_engine("sqlite:///:memory:")
+        Base.metadata.create_all(bind=engine)
+        with Session(engine) as db:
+            seed_reference_ranges(db)
+            ponds = [
+                Pond(
+                    id=index,
+                    pond_id_code=f"POND-{index:03d}",
+                    name=f"{species} pond",
+                    farm_id=1,
+                    fish_species=species,
+                )
+                for index, species in enumerate(("Catfish", "Tilapia"), start=1)
+            ]
+            keys = {pond.fish_species: f"demo-{pond.fish_species.lower()}-key" for pond in ponds}
+            devices = [
+                Device(
+                    device_id=f"RAIN-ABC00{index}",
+                    device_key_hash=hashlib.sha256(keys[pond.fish_species].encode()).hexdigest(),
+                    status="paired",
+                    pond_id=pond.id,
+                    created_by=1,
+                )
+                for index, pond in enumerate(ponds, start=1)
+            ]
+            db.add_all([*ponds, *devices])
+            db.commit()
+
+            for pond, device in zip(ponds, devices):
+                ingest_sensor_data(
+                    HardwarePayload(
+                        system_id_code=device.device_id,
+                        temperature=41,
+                        ph=9.2,
+                        tds_ppm=148.5,
+                        is_demo=True,
+                    ),
+                    db,
+                    device_key=keys[pond.fish_species],
+                )
+                result = get_pond_latest_status(
+                    pond.id,
+                    db,
+                    SimpleNamespace(id=1, role="admin", farm_id=1),
+                )
+                by_name = {
+                    parameter["parameter_name"]: parameter
+                    for parameter in result["parameters"]
+                }
+                for parameter_name in ("Temperature", "pH"):
+                    parameter = by_name[parameter_name]
+                    reference = db.query(FishReferenceRange).filter_by(
+                        species=pond.fish_species,
+                        parameter_name=parameter_name,
+                    ).one()
+                    self.assertEqual(parameter["status"], "Danger")
+                    self.assertEqual(parameter["reason"], reference.reason_danger)
+                    self.assertEqual(parameter["suggested_action"], reference.suggested_action)
+                    self.assertTrue(parameter["reference_text"])
+                    self.assertTrue(parameter["sources"])
+                    self.assertTrue(parameter["timestamp"])
+                    self.assertEqual(parameter["source_type"], "sensor")
+                tds = by_name["TDS (ppm)"]
+                self.assertEqual(tds["value"], 148.5)
+                self.assertEqual(tds["status"], "Not assessed")
+                history = get_parameter_history(
+                    pond.id,
+                    "TDS (ppm)",
+                    "24h",
+                    None,
+                    None,
+                    db,
+                    SimpleNamespace(id=1, role="admin", farm_id=1),
+                )
+                self.assertEqual([reading.value for reading in history], [148.5])
+        engine.dispose()
+
+    def test_old_sensor_reading_and_offline_device_are_unavailable(self):
+        engine = create_engine("sqlite:///:memory:")
+        Base.metadata.create_all(bind=engine)
+        now = datetime.now(timezone.utc)
+        with Session(engine) as db:
+            seed_reference_ranges(db)
+            db.add_all([
+                Pond(
+                    id=pond_id,
+                    pond_id_code=f"POND-{pond_id:03d}",
+                    name=f"Test pond {pond_id}",
+                    farm_id=1,
+                    fish_species="Catfish",
+                )
+                for pond_id in (1, 2, 3)
+            ])
+            temperature = db.query(FishReferenceRange).filter_by(
+                species="Catfish",
+                parameter_name="Temperature",
+            ).one()
+            db.add(SensorReading(
+                pond_id=1,
+                parameter_name="Temperature",
+                value=28,
+                unit="°C",
+                timestamp=now - timedelta(minutes=6),
+            ))
+            db.add(Device(
+                device_id="RAIN-ABC123",
+                device_key_hash=hashlib.sha256(b"test-device-key").hexdigest(),
+                status="paired",
+                pond_id=2,
+                created_by=1,
+                last_seen_at=now - timedelta(minutes=6),
+            ))
+            db.add(PondAssessment(
+                pond_id=1,
+                status="SAFE",
+                problem_description="All required readings are within safe ranges.",
+            ))
+            db.commit()
+
+            stale_reading = latest_parameter_reading(db, 1, temperature, now=now)
+            self.assertTrue(stale_reading["unavailable"])
+            self.assertEqual(
+                parameter_assessment(
+                    temperature,
+                    stale_reading["value"],
+                    unavailable=stale_reading["unavailable"],
+                )["status"],
+                "Unavailable",
+            )
+            latest_status = get_pond_latest_status(
+                1,
+                db,
+                SimpleNamespace(id=1, role="admin", farm_id=1),
+            )
+            self.assertEqual(latest_status["health_status"], "DATA UNAVAILABLE")
+            self.assertEqual(latest_status["assessment"]["status"], "DATA UNAVAILABLE")
+            self.assertIn("not Safe", latest_status["assessment"]["problem_description"])
+
+            offline_reading = latest_parameter_reading(db, 2, temperature, now=now)
+            self.assertTrue(offline_reading["unavailable"])
+
+            missing_reading = latest_parameter_reading(db, 3, temperature, now=now)
+            self.assertFalse(missing_reading["unavailable"])
+            self.assertEqual(
+                parameter_assessment(temperature, missing_reading["value"])["status"],
+                "Incomplete",
+            )
         engine.dispose()
 
     def test_pond_species_update_is_persisted_in_database(self):
@@ -329,7 +511,9 @@ class ThresholdAssessmentTests(unittest.TestCase):
             )
 
             self.assertEqual(updated.fish_species, "Tilapia")
-            self.assertEqual(db.get(Pond, pond.id).fish_species, "Tilapia")
+            pond_id = pond.id
+        with Session(engine) as reloaded_db:
+            self.assertEqual(reloaded_db.get(Pond, pond_id).fish_species, "Tilapia")
         engine.dispose()
 
     def test_pond_can_be_registered_without_staff_assignments(self):
@@ -458,6 +642,18 @@ class ThresholdAssessmentTests(unittest.TestCase):
             db.query(SensorReading).filter_by(
                 pond_id=1,
                 parameter_name="pH",
+            ).one().value = 7.0
+            db.flush()
+            low_ph_reading = latest_parameter_reading(db, 1, reference, now=now)
+            self.assertAlmostEqual(low_ph_reading["value"], 0.007, places=3)
+            self.assertEqual(
+                parameter_assessment(ammonia_limits, low_ph_reading["value"])["status"],
+                "Safe",
+            )
+
+            db.query(SensorReading).filter_by(
+                pond_id=1,
+                parameter_name="pH",
             ).one().timestamp = now - timedelta(hours=25)
             db.flush()
             stale_reading = latest_parameter_reading(db, 1, reference, now=now)
@@ -474,6 +670,29 @@ class ThresholdAssessmentTests(unittest.TestCase):
             db.flush()
             missing_reading = latest_parameter_reading(db, 1, reference, now=now)
             self.assertIsNone(missing_reading["value"])
+            self.assertEqual(
+                parameter_assessment(ammonia_limits, missing_reading["value"])["status"],
+                "Incomplete",
+            )
+
+            db.add(SensorReading(
+                pond_id=1,
+                parameter_name="pH",
+                value=7.0,
+                unit="pH",
+                timestamp=now,
+            ))
+            db.query(SensorReading).filter_by(
+                pond_id=1,
+                parameter_name="Ammonia, total",
+            ).one().timestamp = now - timedelta(hours=25)
+            db.flush()
+            stale_kit_reading = latest_parameter_reading(db, 1, reference, now=now)
+            self.assertIsNone(stale_kit_reading["value"])
+            self.assertEqual(
+                parameter_assessment(ammonia_limits, stale_kit_reading["value"])["status"],
+                "Incomplete",
+            )
         engine.dispose()
 
     def test_existing_reference_table_schema_upgrades_idempotently(self):
