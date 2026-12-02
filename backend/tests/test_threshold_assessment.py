@@ -6,6 +6,12 @@ from types import SimpleNamespace
 from sqlalchemy import create_engine, inspect
 from sqlalchemy.orm import Session
 
+from app.api.monitoring import HardwarePayload, get_my_notifications, ingest_sensor_data
+from app.api.ponds import create_pond, update_pond_assignments
+from app.core.database import Base
+from app.core.schema_upgrade import upgrade_sqlite_schema
+from app.models.devices import Device, DeviceReading
+from app.models.monitoring import FishReferenceRange, Notification, SensorReading
 from app.api.monitoring import (
     HardwarePayload,
     get_parameter_history,
@@ -19,11 +25,17 @@ from app.models.devices import Device, DeviceReading
 from app.models.monitoring import FishReferenceRange, PondAssessment, SensorReading
 from app.models.pond import Farm, Pond
 from app.models.user import User
-from app.schemas.pond import PondUpdate
+from app.schemas.pond import PondCreate, PondUpdate
 from app.services.assessment_engine import (
     CALCULATED_AMMONIA_PARAMETER,
+    evaluate_pond_health,
     latest_parameter_reading,
     parameter_assessment,
+)
+from app.services.device_status import (
+    DEVICE_ONLINE_WINDOW,
+    connection_status,
+    latest_device_reading,
 )
 from app.services.reference_seed import seed_reference_ranges
 
@@ -45,6 +57,108 @@ def make_reference(**overrides):
 
 
 class ThresholdAssessmentTests(unittest.TestCase):
+    def test_device_connection_status_uses_five_minute_window(self):
+        now = datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc)
+        self.assertEqual(connection_status(None, now), "Never connected")
+        self.assertEqual(connection_status(now, now), "Online")
+        self.assertEqual(
+            connection_status(now - DEVICE_ONLINE_WINDOW, now),
+            "Online",
+        )
+        self.assertEqual(
+            connection_status(now - DEVICE_ONLINE_WINDOW - timedelta(seconds=1), now),
+            "Offline",
+        )
+
+    def test_device_waiting_state_ignores_readings_before_pairing(self):
+        engine = create_engine("sqlite:///:memory:")
+        Device.__table__.create(bind=engine)
+        DeviceReading.__table__.create(bind=engine)
+        paired_at = datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc)
+        with Session(engine) as db:
+            db.add(Device(
+                device_id="RAIN-123456",
+                device_key_hash="hash",
+                status="paired",
+                paired_at=paired_at,
+                created_by=1,
+            ))
+            db.add(DeviceReading(
+                device_id="RAIN-123456",
+                parameter_name="Temperature",
+                value=28,
+                unit="°C",
+                timestamp=paired_at - timedelta(seconds=1),
+            ))
+            db.commit()
+            self.assertIsNone(latest_device_reading(db, "RAIN-123456", paired_at))
+
+            db.add(DeviceReading(
+                device_id="RAIN-123456",
+                parameter_name="Temperature",
+                value=28,
+                unit="°C",
+                timestamp=paired_at + timedelta(seconds=1),
+            ))
+            db.commit()
+            self.assertIsNotNone(latest_device_reading(db, "RAIN-123456", paired_at))
+        engine.dispose()
+
+    def test_paired_pond_becomes_unavailable_when_device_reading_is_stale(self):
+        engine = create_engine("sqlite:///:memory:")
+        Base.metadata.create_all(bind=engine)
+        with Session(engine) as db:
+            admin = User(username="admin", hashed_password="hash", role="admin")
+            db.add(admin)
+            db.commit()
+            farm = Farm(name="Test farm", admin_id=admin.id)
+            db.add(farm)
+            db.commit()
+            pond = Pond(
+                pond_id_code="POND-001",
+                name="North pond",
+                farm_id=farm.id,
+                fish_species="Catfish",
+                health_status="SAFE",
+            )
+            db.add(pond)
+            db.commit()
+            paired_at = datetime.now(timezone.utc) - timedelta(hours=1)
+            device = Device(
+                device_id="RAIN-123456",
+                device_key_hash="hash",
+                status="paired",
+                pond_id=pond.id,
+                paired_at=paired_at,
+                created_by=admin.id,
+            )
+            db.add(device)
+            db.add(DeviceReading(
+                device_id=device.device_id,
+                parameter_name="Temperature",
+                value=28,
+                unit="°C",
+                timestamp=datetime.now(timezone.utc) - timedelta(minutes=6),
+            ))
+            db.commit()
+
+            evaluate_pond_health(pond, db)
+            self.assertEqual(pond.health_status, "Unavailable")
+            stale_temperature = latest_parameter_reading(
+                db,
+                pond.id,
+                SimpleNamespace(parameter_name="Temperature"),
+            )
+            self.assertIsNone(stale_temperature["value"])
+
+            db.query(DeviceReading).filter_by(device_id=device.device_id).one().timestamp = (
+                datetime.now(timezone.utc)
+            )
+            db.commit()
+            evaluate_pond_health(pond, db)
+            self.assertNotEqual(pond.health_status, "Unavailable")
+        engine.dispose()
+
     def test_catfish_temperature_boundaries(self):
         reference = make_reference()
         self.assertEqual(parameter_assessment(reference, 26)["status"], "Safe")
@@ -82,6 +196,10 @@ class ThresholdAssessmentTests(unittest.TestCase):
         self.assertEqual(parameter_assessment(ammonia, 0.1)["status"], "Safe")
         self.assertEqual(parameter_assessment(ammonia, 0.5)["status"], "Warning")
         self.assertEqual(parameter_assessment(ammonia, 1.01)["status"], "Danger")
+        uncalibrated = make_reference(has_thresholds=False)
+        self.assertEqual(parameter_assessment(uncalibrated, None)["status"], "Incomplete")
+        self.assertEqual(parameter_assessment(uncalibrated, 12)["status"], "Not assessed")
+
 
     def test_optional_tds_request_field(self):
         payload = HardwarePayload(system_id_code="RAIN-123456", tds_ppm=125.5)
@@ -112,6 +230,7 @@ class ThresholdAssessmentTests(unittest.TestCase):
             self.assertEqual(len(readings), 1)
             self.assertEqual(readings[0].parameter_name, "TDS (ppm)")
             self.assertEqual(readings[0].value, 0)
+            self.assertIsNotNone(db.get(Device, "RAIN-123456").last_seen_at)
 
             missing_tds = ingest_sensor_data(
                 HardwarePayload(system_id_code="RAIN-123456"),
@@ -122,7 +241,7 @@ class ThresholdAssessmentTests(unittest.TestCase):
             self.assertEqual(db.query(DeviceReading).count(), 1)
         engine.dispose()
 
-    def test_seed_loads_species_profiles_and_pending_approvals(self):
+    def test_seed_upserts_approved_species_profiles(self):
         engine = create_engine("sqlite:///:memory:")
         FishReferenceRange.__table__.create(bind=engine)
         with Session(engine) as db:
@@ -146,6 +265,7 @@ class ThresholdAssessmentTests(unittest.TestCase):
             ).one()
             self.assertFalse(tilapia_temperature.reference_values_pending)
             self.assertTrue(tilapia_temperature.has_thresholds)
+            self.assertEqual(tilapia_temperature.profile_status, "APPROVED")
             self.assertEqual((tilapia_temperature.safe_min, tilapia_temperature.safe_max), (27, 30))
             self.assertEqual((tilapia_temperature.warning_min, tilapia_temperature.warning_max), (24, 35))
             self.assertEqual(
@@ -159,6 +279,14 @@ class ThresholdAssessmentTests(unittest.TestCase):
             ).one()
             self.assertEqual(calculated_ammonia.input_method, "calculated")
             self.assertTrue(calculated_ammonia.has_thresholds)
+            self.assertFalse(calculated_ammonia.reference_values_pending)
+            self.assertEqual(calculated_ammonia.safe_max, 0.05)
+            self.assertEqual(calculated_ammonia.warning_max, 0.2)
+            self.assertEqual(
+                calculated_ammonia.parameter_approval_note,
+                "Ammonia limits awaiting confirmation",
+            )
+            self.assertEqual(calculated_ammonia.profile_status, "APPROVED")
             self.assertTrue(calculated_ammonia.reference_values_pending)
             self.assertEqual((calculated_ammonia.safe_max, calculated_ammonia.warning_max), (0.05, 0.2))
 
@@ -185,6 +313,22 @@ class ThresholdAssessmentTests(unittest.TestCase):
             self.assertIsNone(tds.safe_min)
         engine.dispose()
 
+    def test_seed_updates_existing_rows_without_duplicates(self):
+        engine = create_engine("sqlite:///:memory:")
+        FishReferenceRange.__table__.create(bind=engine)
+        with Session(engine) as db:
+            seed_reference_ranges(db)
+            seed_reference_ranges(db)
+            self.assertEqual(db.query(FishReferenceRange).count(), 16)
+            tilapia = db.query(FishReferenceRange).filter_by(
+                species="Tilapia",
+                parameter_name="Temperature",
+            ).one()
+            tilapia.safe_min = -1
+            db.commit()
+            seed_reference_ranges(db)
+            self.assertEqual(tilapia.safe_min, 27)
+            self.assertEqual(db.query(FishReferenceRange).count(), 16)
     def test_demo_packet_applies_draft_species_thresholds_and_returns_reasons(self):
         engine = create_engine("sqlite:///:memory:")
         Base.metadata.create_all(bind=engine)
@@ -372,6 +516,83 @@ class ThresholdAssessmentTests(unittest.TestCase):
             self.assertEqual(reloaded_db.get(Pond, pond_id).fish_species, "Tilapia")
         engine.dispose()
 
+    def test_pond_can_be_registered_without_staff_assignments(self):
+        engine = create_engine("sqlite:///:memory:")
+        Base.metadata.create_all(bind=engine)
+        with Session(engine) as db:
+            admin = User(
+                username="admin",
+                hashed_password="test-hash",
+                role="admin",
+            )
+            db.add(admin)
+            db.commit()
+            farm = Farm(name="Test farm", admin_id=admin.id)
+            db.add(farm)
+            db.commit()
+            admin.farm_id = farm.id
+            db.commit()
+
+            pond = create_pond(
+                PondCreate(
+                    pond_id_code="POND-001",
+                    name="North pond",
+                    fish_species="Catfish",
+                ),
+                db,
+                admin,
+            )
+
+            self.assertIsNone(pond.manager_id)
+            self.assertIsNone(pond.farmer_id)
+        engine.dispose()
+
+    def test_notifications_include_reading_and_loaded_threshold_details(self):
+        engine = create_engine("sqlite:///:memory:")
+        Base.metadata.create_all(bind=engine)
+        with Session(engine) as db:
+            user = User(username="farmer", hashed_password="hash", role="farmer")
+            db.add(user)
+            db.commit()
+            farm = Farm(name="Test farm", admin_id=user.id)
+            db.add(farm)
+            db.commit()
+            pond = Pond(
+                pond_id_code="POND-001",
+                name="North pond",
+                farm_id=farm.id,
+                fish_species="Catfish",
+                farmer_id=user.id,
+            )
+            db.add(pond)
+            db.commit()
+            seed_reference_ranges(db)
+            reading_time = datetime.now(timezone.utc)
+            db.add(Notification(
+                user_id=user.id,
+                pond_id=pond.id,
+                severity="ALERT",
+                affected_parameter="Temperature",
+                actual_reading="25.9 °C",
+                recommended_range="22 to < 26 °C",
+                possible_problem="Temperature is outside the best range.",
+                proposed_solution="Check shade and water depth.",
+                reading_source="sensor",
+                reading_timestamp=reading_time,
+            ))
+            db.commit()
+
+            result = get_my_notifications(db, user)[0]
+            self.assertEqual(result["actual_reading"], "25.9 °C")
+            self.assertEqual(result["reading_source"], "sensor")
+            saved_reading_time = result["reading_timestamp"]
+            if saved_reading_time.tzinfo is None:
+                saved_reading_time = saved_reading_time.replace(tzinfo=timezone.utc)
+            self.assertEqual(saved_reading_time, reading_time)
+            self.assertTrue(result["reference_text"])
+            self.assertTrue(result["sources"])
+        engine.dispose()
+
     def test_calculated_ammonia_uses_fresh_inputs_and_nh3_formula(self):
         engine = create_engine("sqlite:///:memory:")
         Device.__table__.create(bind=engine)
@@ -480,6 +701,9 @@ class ThresholdAssessmentTests(unittest.TestCase):
             connection.exec_driver_sql(
                 "CREATE TABLE fish_reference_ranges (id INTEGER PRIMARY KEY)"
             )
+            connection.exec_driver_sql(
+                "CREATE TABLE notifications (id INTEGER PRIMARY KEY)"
+            )
         upgrade_sqlite_schema(engine)
         upgrade_sqlite_schema(engine)
         columns = {
@@ -489,6 +713,14 @@ class ThresholdAssessmentTests(unittest.TestCase):
         self.assertIn("safe_min", columns)
         self.assertIn("sources", columns)
         self.assertIn("reference_values_pending", columns)
+        self.assertIn("approval_note", columns)
+        self.assertIn("parameter_approval_note", columns)
+        notification_columns = {
+            column["name"]
+            for column in inspect(engine).get_columns("notifications")
+        }
+        self.assertIn("reading_source", notification_columns)
+        self.assertIn("reading_timestamp", notification_columns)
         engine.dispose()
 
 

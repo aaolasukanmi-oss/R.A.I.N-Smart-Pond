@@ -25,6 +25,7 @@ from app.services.assessment_engine import (
     overall_pond_health_status,
     parameter_assessment,
 )
+from app.services.device_status import DEVICE_ONLINE_WINDOW, pond_device_reading_state
 
 router = APIRouter(prefix="/api/monitoring", tags=["Water Quality Monitoring & Assessments"])
 
@@ -228,12 +229,29 @@ def get_pond_latest_status(
     if not _can_access_pond(db, current_user, pond):
         raise HTTPException(status_code=404, detail="Pond not found.")
 
+    evaluate_pond_health(pond, db, record_repeated_assessment=False)
+    has_paired_device, last_device_reading_at = pond_device_reading_state(db, pond.id)
+    now = datetime.now(timezone.utc)
+    normalized_device_reading_at = (
+        last_device_reading_at.replace(tzinfo=timezone.utc)
+        if last_device_reading_at is not None and last_device_reading_at.tzinfo is None
+        else last_device_reading_at
+    )
+    device_is_quiet = has_paired_device and (
+        normalized_device_reading_at is None
+        or not timedelta(0) <= now - normalized_device_reading_at <= DEVICE_ONLINE_WINDOW
+    )
+
     refs = db.query(FishReferenceRange).filter(FishReferenceRange.species == pond.fish_species).all()
     parameters_summary = []
     parameter_statuses = []
     current_time = datetime.now(timezone.utc)
 
     for ref in refs:
+        latest = latest_parameter_reading(db, pond.id, ref)
+        assessment = parameter_assessment(ref, latest["value"])
+        if device_is_quiet and ref.input_method in {"sensor", "calculated"}:
+            assessment = parameter_assessment(ref, None)
         latest = latest_parameter_reading(db, pond.id, ref, now=current_time)
         assessment = parameter_assessment(
             ref,
@@ -254,6 +272,9 @@ def get_pond_latest_status(
             "value": latest["value"],
             "is_demo": latest["is_demo"],
             "timestamp": latest["timestamp"],
+            "reading_source": latest["source_type"],
+            "approval_note": ref.approval_note,
+            "parameter_approval_note": ref.parameter_approval_note,
             "source_type": latest["source_type"],
             "reference_values_pending": ref.reference_values_pending,
             "optimal_range": assessment["safe_range"],
@@ -296,6 +317,8 @@ def get_pond_latest_status(
         "pond_id_code": pond.pond_id_code,
         "pond_name": pond.name,
         "fish_species": pond.fish_species,
+        "health_status": pond.health_status,
+        "last_device_reading_at": last_device_reading_at,
         "profile_status": refs[0].profile_status if refs else None,
         "health_status": health_status,
         "assessment": latest_assessment,
@@ -361,12 +384,71 @@ def get_fish_references(db: Session = Depends(get_db), current_user: User = Depe
 
 @router.get("/notifications")
 def get_my_notifications(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    return (
+    notifications = (
         db.query(Notification)
         .filter(Notification.user_id == current_user.id)
         .order_by(desc(Notification.created_at))
         .all()
     )
+    results = []
+    for notification in notifications:
+        pond = db.query(Pond).filter(Pond.id == notification.pond_id).first()
+        reference = None
+        if pond is not None:
+            reference = db.query(FishReferenceRange).filter(
+                FishReferenceRange.species == pond.fish_species,
+                FishReferenceRange.parameter_name == notification.affected_parameter,
+            ).first()
+
+        reading_source = notification.reading_source
+        reading_timestamp = notification.reading_timestamp
+        if reading_timestamp is None:
+            legacy_reading = db.query(SensorReading).filter(
+                SensorReading.pond_id == notification.pond_id,
+                SensorReading.parameter_name == notification.affected_parameter,
+                SensorReading.timestamp <= notification.created_at,
+            ).order_by(desc(SensorReading.timestamp)).first()
+            device_reading = (
+                db.query(DeviceReading)
+                .join(Device, Device.device_id == DeviceReading.device_id)
+                .filter(
+                    Device.pond_id == notification.pond_id,
+                    Device.status == "paired",
+                    DeviceReading.parameter_name == notification.affected_parameter,
+                    DeviceReading.timestamp <= notification.created_at,
+                )
+                .order_by(desc(DeviceReading.timestamp))
+                .first()
+            )
+            candidates = [
+                reading for reading in (legacy_reading, device_reading)
+                if reading is not None
+            ]
+            if candidates:
+                reading = max(candidates, key=lambda item: _timestamp_key(item.timestamp))
+                reading_source = reading.source_type
+                reading_timestamp = reading.timestamp
+        if reading_source is None and reference is not None:
+            reading_source = reference.input_method
+
+        result = {
+            column.name: getattr(notification, column.name)
+            for column in Notification.__table__.columns
+        }
+        result.update({
+            "unit": reference.unit if reference is not None else None,
+            "reference_text": reference.reference_text if reference is not None else None,
+            "sources": reference.sources if reference is not None else [],
+            "reading_source": reading_source,
+            "reading_timestamp": reading_timestamp,
+            "approval_note": (
+                reference.parameter_approval_note
+                if reference is not None
+                else None
+            ),
+        })
+        results.append(result)
+    return results
 
 @router.get("/historical-records/{pond_id}")
 def get_pond_historical_records(pond_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):

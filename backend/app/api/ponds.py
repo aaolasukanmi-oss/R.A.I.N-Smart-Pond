@@ -129,12 +129,17 @@ def get_accessible_ponds(
     """Returns all ponds for Admin, or only assigned ponds for Manager and Farmer."""
     if current_user.role == "admin":
         farm = db.query(Farm).filter(Farm.admin_id == current_user.id).first()
-        return db.query(Pond).filter(Pond.farm_id == farm.id).all() if farm else []
+        ponds = db.query(Pond).filter(Pond.farm_id == farm.id).all() if farm else []
     elif current_user.role == "manager":
-        return db.query(Pond).filter(Pond.manager_id == current_user.id).all()
+        ponds = db.query(Pond).filter(Pond.manager_id == current_user.id).all()
     elif current_user.role == "farmer":
-        return db.query(Pond).filter(Pond.farmer_id == current_user.id).all()
-    return []
+        ponds = db.query(Pond).filter(Pond.farmer_id == current_user.id).all()
+    else:
+        ponds = []
+
+    for pond in ponds:
+        evaluate_pond_health(pond, db, record_repeated_assessment=False)
+    return ponds
 
 @router.patch("/{pond_id}", response_model=PondResponse)
 def update_pond_assignments(

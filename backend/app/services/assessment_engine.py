@@ -13,6 +13,8 @@ from app.models.monitoring import (
     PondAssessment,
     SensorReading,
 )
+from app.models.pond import Pond
+from app.services.device_status import DEVICE_ONLINE_WINDOW, pond_device_reading_state
 from app.models.pond import MonitoringSystem, Pond
 
 
@@ -102,6 +104,16 @@ def parameter_assessment(
             f"< {reference.warning_min:g} or > {reference.warning_max:g} {reference.unit}"
         ).strip()
 
+    if value is None:
+        return {
+            "status": "Incomplete",
+            "safe_range": safe_range if reference.has_thresholds else None,
+            "warning_range": warning_range if reference.has_thresholds else None,
+            "danger_range": danger_range if reference.has_thresholds else None,
+            "range_used": None,
+            "reason": None,
+        }
+    if reference.reference_values_pending:
     if not reference.has_thresholds:
         return {
             "status": "Not assessed",
@@ -120,16 +132,6 @@ def parameter_assessment(
             "range_used": None,
             "reason": None,
         }
-    if value is None:
-        return {
-            "status": "Incomplete",
-            "safe_range": safe_range,
-            "warning_range": warning_range,
-            "danger_range": danger_range,
-            "range_used": None,
-            "reason": None,
-        }
-
     safe = (
         (reference.safe_min is None or value >= reference.safe_min)
         and (reference.safe_max is None or value <= reference.safe_max)
@@ -234,6 +236,20 @@ def _latest_reading(db: Session, pond_id: int, parameter_name: str):
     return device if device_time > legacy_time else legacy
 
 
+def _is_fresh(
+    reading,
+    now: datetime,
+    max_age: timedelta = AMMONIA_INPUT_MAX_AGE,
+) -> bool:
+    if reading is None or reading.timestamp is None:
+        return False
+    timestamp = (
+        reading.timestamp.replace(tzinfo=timezone.utc)
+        if reading.timestamp.tzinfo is None
+        else reading.timestamp
+    )
+    age = now - timestamp
+    return timedelta(0) <= age <= max_age
 def _is_fresh(reading, now: datetime) -> bool:
     return reading is not None and _is_recent(
         reading.timestamp,
@@ -250,6 +266,12 @@ def latest_parameter_reading(
 ) -> dict:
     if reference.parameter_name != CALCULATED_AMMONIA_PARAMETER:
         reading = _latest_reading(db, pond_id, reference.parameter_name)
+        value = reading.value if reading else None
+        if (
+            isinstance(reading, DeviceReading)
+            and not _is_fresh(reading, now or datetime.now(timezone.utc), DEVICE_ONLINE_WINDOW)
+        ):
+            value = None
         current_time = now or datetime.now(timezone.utc)
         unavailable = False
         if reference.input_method == "sensor":
@@ -263,7 +285,7 @@ def latest_parameter_reading(
                 else _sensor_device_is_offline(db, pond_id, current_time)
             )
         return {
-            "value": reading.value if reading else None,
+            "value": value,
             "timestamp": reading.timestamp if reading else None,
             "is_demo": reading.is_demo if reading else False,
             "source_type": reading.source_type if reading else reference.input_method,
@@ -310,7 +332,48 @@ def latest_parameter_reading(
     }
 
 
-def evaluate_pond_health(pond: Pond, db: Session) -> None:
+def evaluate_pond_health(
+    pond: Pond,
+    db: Session,
+    record_repeated_assessment: bool = True,
+) -> None:
+    has_paired_device, last_device_reading_at = pond_device_reading_state(db, pond.id)
+    if has_paired_device:
+        now = datetime.now(timezone.utc)
+        reading_time = (
+            last_device_reading_at.replace(tzinfo=timezone.utc)
+            if last_device_reading_at is not None and last_device_reading_at.tzinfo is None
+            else last_device_reading_at
+        )
+        reading_age = now - reading_time if reading_time is not None else None
+        if (
+            reading_age is None
+            or reading_age < timedelta(0)
+            or reading_age > DEVICE_ONLINE_WINDOW
+        ):
+            previous_status = pond.health_status
+            pond.health_status = "Unavailable"
+            last_reading_label = (
+                reading_time.isoformat() if reading_time is not None else "none"
+            )
+            if previous_status != "Unavailable":
+                db.add(PondAssessment(
+                    pond_id=pond.id,
+                    status="Unavailable",
+                    problem_description=(
+                        "No paired-device reading was received in the last five minutes. "
+                        f"Last reading: {last_reading_label}."
+                    ),
+                ))
+                db.add(HistoricalRecord(
+                    pond_id=pond.id,
+                    previous_status=previous_status,
+                    new_status="Unavailable",
+                    abnormal_parameters="Paired device has no recent reading",
+                ))
+            db.commit()
+            return
+
     references = (
         db.query(FishReferenceRange)
         .filter(FishReferenceRange.species == pond.fish_species)
@@ -347,13 +410,17 @@ def evaluate_pond_health(pond: Pond, db: Session) -> None:
                 "value": reading["value"],
                 "unit": reference.unit,
                 "range": assessment["range_used"],
-                "reason": assessment["reason"] or f"{reference.parameter_name} is outside its safe range.",
-                "solution": reference.suggested_action or "Inspect pond conditions and adjust gradually.",
+                "reason": assessment["reason"],
+                "solution": reference.suggested_action,
+                "reading_source": reading["source_type"],
+                "reading_timestamp": reading["timestamp"],
             })
 
     health_status = overall_pond_health_status(statuses)
 
     previous_status = pond.health_status
+    if not record_repeated_assessment and previous_status == health_status:
+        return
     pond.health_status = health_status
     if health_status == "SAFE":
         db.add(PondAssessment(
@@ -408,6 +475,8 @@ def evaluate_pond_health(pond: Pond, db: Session) -> None:
                 recommended_range=primary["range"],
                 possible_problem=primary["reason"],
                 proposed_solution=primary["solution"],
+                reading_source=primary["reading_source"],
+                reading_timestamp=primary["reading_timestamp"],
             ))
 
         db.add(HistoricalRecord(

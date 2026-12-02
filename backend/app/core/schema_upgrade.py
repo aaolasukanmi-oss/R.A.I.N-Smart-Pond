@@ -23,6 +23,12 @@ SCHEMA_ADDITIONS = {
         "sources": "JSON",
         "profile_status": "VARCHAR",
         "reference_values_pending": "BOOLEAN NOT NULL DEFAULT FALSE",
+        "approval_note": "TEXT",
+        "parameter_approval_note": "TEXT",
+    },
+    "notifications": {
+        "reading_source": "VARCHAR",
+        "reading_timestamp": "TIMESTAMP WITH TIME ZONE",
     },
 }
 
@@ -53,3 +59,22 @@ def upgrade_sqlite_schema(engine: Engine) -> None:
                                 text("UPDATE monitoring_systems SET farm_id = :farm_id WHERE farm_id IS NULL"),
                                 {"farm_id": first_farm_id},
                             )
+
+        if "fish_reference_ranges" in tables:
+            reference_columns = {
+                column["name"]
+                for column in inspect(connection).get_columns("fish_reference_ranges")
+            }
+        else:
+            reference_columns = set()
+        if {"id", "species", "parameter_name"}.issubset(reference_columns):
+            connection.execute(text(
+                "DELETE FROM fish_reference_ranges "
+                "WHERE id NOT IN ("
+                "SELECT MIN(id) FROM fish_reference_ranges GROUP BY species, parameter_name"
+                ")"
+            ))
+            connection.execute(text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_fish_reference_species_parameter "
+                "ON fish_reference_ranges (species, parameter_name)"
+            ))

@@ -4,8 +4,12 @@ const API_BASE = ["localhost", "127.0.0.1"].includes(window.location.hostname)
 let authToken = localStorage.getItem("lcfpwqms_token") || null;
 let currentUser = null;
 let userPonds = [];
+let fishReferenceRanges = [];
 let fishReferences = [];
 let wqChartInstance = null;
+let statusRefreshTimer = null;
+let deviceStatusLookupSequence = 0;
+let cachedPairDeviceStatus = null;
 const ESP_MAC_ADDRESS_PATTERN = /^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/;
 const ESP_CHIP_ID_PATTERN = /^[0-9A-Fa-f]{6,8}$/;
 const RAIN_DEVICE_ID_PATTERN = /^RAIN-[0-9A-Fa-f]{6}$/;
@@ -13,6 +17,8 @@ const RAIN_DEVICE_ID_PATTERN = /^RAIN-[0-9A-Fa-f]{6}$/;
 // ==================== INITIALIZATION ====================
 window.addEventListener("DOMContentLoaded", async () => {
   setupEspDeviceIdValidation();
+  setupPairDeviceStatus();
+  setupActionFormValidation();
   if (authToken) {
     await loadCurrentUser();
   }
@@ -56,6 +62,126 @@ function togglePasswordVisibility(inputId, btnEl) {
 
   if (btnEl) {
     btnEl.setAttribute("aria-pressed", String(show));
+  }
+}
+
+function setupPairDeviceStatus() {
+  const input = document.getElementById("pair-device-id");
+  const note = document.getElementById("pair-device-status");
+  if (!input || !note) return;
+
+  input.addEventListener("input", () => {
+    deviceStatusLookupSequence += 1;
+    cachedPairDeviceStatus = null;
+    note.textContent = "";
+    note.classList.add("hidden");
+  });
+  input.addEventListener("blur", () => lookupPairDeviceStatus());
+}
+
+function setupActionFormValidation() {
+  [
+    "manual-entry-form",
+    "device-pair-form",
+    "device-create-form",
+    "pond-register-form",
+    "staff-create-form"
+  ].forEach(formId => {
+    const form = document.getElementById(formId);
+    if (!form) return;
+    form.addEventListener("invalid", event => {
+      const field = event.target;
+      const label = field.closest("div")?.querySelector("label")?.textContent?.trim();
+      showFormMessage(form, `Fill in ${label || "the required field"}.`, true);
+    }, true);
+  });
+}
+
+function formMessageRegion(form) {
+  let message = form.querySelector("[data-form-message]");
+  if (!message) {
+    message = document.createElement("p");
+    message.dataset.formMessage = "true";
+    message.className = "text-sm";
+    message.setAttribute("role", "status");
+    message.setAttribute("aria-live", "polite");
+    const button = form.querySelector('button[type="submit"]');
+    if (button) button.insertAdjacentElement("afterend", message);
+    else form.appendChild(message);
+  }
+  return message;
+}
+
+function showFormMessage(form, text, isError = false) {
+  const message = formMessageRegion(form);
+  message.textContent = text;
+  message.className = `mt-2 text-sm ${isError ? "text-red-300" : "text-emerald-300"}`;
+}
+
+async function refreshAfterSavedAction(form, refresh) {
+  try {
+    await refresh();
+  } catch {
+    showFormMessage(form, "Saved, but the dashboard could not refresh. Please reload to see the latest data.", true);
+  }
+}
+
+function readableRequestError(status, detail) {
+  const description = typeof detail === "string" ? detail : "";
+  if (status === 401 || status === 403) return "You are not logged in or do not have permission. Please sign in again.";
+  if (status === 429) return "Too many attempts, wait 15 minutes.";
+  if (status === 404 && /device/i.test(description)) return "Device ID not found.";
+  if (status === 404) return "The selected pond or record was not found.";
+  if (/already exists|unique id/i.test(description)) return "Pond ID already exists.";
+  if (/pairing code/i.test(description) || /invalid device id/i.test(description)) return "Wrong pairing code or Device ID.";
+  if (status === 422) return "Please check the required fields and try again.";
+  return description || "The request could not be completed. Please try again.";
+}
+
+async function requestJson(url, options, signal) {
+  const response = await fetch(url, { ...options, signal });
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    data = {};
+  }
+  if (!response.ok) {
+    throw new Error(readableRequestError(response.status, data.detail));
+  }
+  return data;
+}
+
+async function runFormAction(form, action) {
+  const button = form.querySelector('button[type="submit"]');
+  const previousLabel = button.textContent;
+  const controller = new AbortController();
+  let timedOut = false;
+  button.disabled = true;
+  button.textContent = "Working...";
+  const wakeTimer = window.setTimeout(() => {
+    showFormMessage(form, "The server is waking up, please wait...");
+  }, 3000);
+  const timeoutTimer = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, 60000);
+
+  try {
+    const result = await action(controller.signal);
+    showFormMessage(form, "Saved");
+    return result;
+  } catch (error) {
+    const message = timedOut
+      ? "The request timed out after 60 seconds. Please check your connection and try again."
+      : error.message || "Unable to reach the server. Please try again.";
+    showFormMessage(form, message, true);
+    return null;
+  } finally {
+    window.clearTimeout(wakeTimer);
+    window.clearTimeout(timeoutTimer);
+    button.disabled = false;
+    button.textContent = previousLabel;
   }
 }
 
@@ -229,6 +355,18 @@ async function loadCurrentUser() {
   document.getElementById("admin-existing-management").classList.toggle("hidden", !isAdmin);
 
   await refreshAllData();
+  if (!statusRefreshTimer) {
+    statusRefreshTimer = window.setInterval(async () => {
+      if (!authToken || document.hidden) return;
+      try {
+        await refreshStatusViews();
+      } catch (error) {
+        const errorBox = document.getElementById("dashboard-error");
+        errorBox.textContent = `Unable to refresh device and pond status: ${error.message}`;
+        errorBox.classList.remove("hidden");
+      }
+    }, 30000);
+  }
 }
 
 function logout() {
@@ -275,7 +413,18 @@ async function refreshAllData() {
   }
 }
 
-async function fetchPonds() {
+async function refreshStatusViews() {
+  const monitorSelect = document.getElementById("monitor-pond-select");
+  const selectedPondId = monitorSelect.value;
+  await fetchPonds(false);
+  await fetchDevices();
+  if (selectedPondId && userPonds.some(pond => String(pond.id) === selectedPondId)) {
+    monitorSelect.value = selectedPondId;
+    await loadPondDetails(false);
+  }
+}
+
+async function fetchPonds(loadSelectedDetails = true) {
   const res = await fetch(`${API_BASE}/api/ponds/`, { headers: { Authorization: `Bearer ${authToken}` }
   });
   const data = await res.json();
@@ -288,7 +437,9 @@ async function fetchPonds() {
   document.getElementById("kpi-safe").textContent = userPonds.filter(p => p.health_status === "SAFE").length;
   document.getElementById("kpi-alert").textContent = userPonds.filter(p => p.health_status === "ALERT").length;
   document.getElementById("kpi-endangered").textContent = userPonds.filter(p => p.health_status === "ENDANGERED").length;
-  const unavailablePondCount = userPonds.filter(p => p.health_status === "DATA UNAVAILABLE").length;
+  const unavailablePondCount = userPonds.filter(p =>
+    p.health_status === "DATA UNAVAILABLE" || p.health_status === "Unavailable"
+  ).length;
   document.getElementById("kpi-unavailable").textContent = unavailablePondCount > 0 ? unavailablePondCount : "-";
 
   // Populate Pond Health Overview Table
@@ -352,9 +503,9 @@ async function fetchPonds() {
     });
   }
 
-  if (userPonds.length > 0) {
+  if (userPonds.length > 0 && loadSelectedDetails) {
     await loadPondDetails();
-  } else {
+  } else if (userPonds.length === 0) {
     renderOverviewPond(null);
     await loadParameterChart();
   }
@@ -371,7 +522,7 @@ function renderOverviewPond(data) {
   const readingValue = document.getElementById("overview-latest-value");
   const readingMeta = document.getElementById("overview-latest-meta");
 
-  const supportedStatuses = ["SAFE", "ALERT", "ENDANGERED", "DATA UNAVAILABLE"];
+  const supportedStatuses = ["SAFE", "ALERT", "ENDANGERED", "DATA UNAVAILABLE", "Unavailable"];
   const status = data && supportedStatuses.includes(data.health_status)
     ? data.health_status
     : "DATA UNAVAILABLE";
@@ -385,12 +536,19 @@ function renderOverviewPond(data) {
     SAFE: "The latest stored assessment is Safe. Open the full view to inspect its readings and profile notice.",
     ALERT: "The latest stored assessment reports an alert. Open the full view for measured values and suggested actions.",
     ENDANGERED: "The latest stored assessment reports danger. Open the full view for measured values and suggested actions.",
-    "DATA UNAVAILABLE": "No usable assessment is available. The scene remains neutral; missing data is never shown as Safe."
+    "DATA UNAVAILABLE": "No usable assessment is available. The scene remains neutral; missing data is never shown as Safe.",
+    "Unavailable": "No paired-device reading has arrived within five minutes."
   };
 
   statusElement.textContent = status;
   statusElement.className = `overview-status-pill ${statusClasses[status]}`;
-  statusNote.textContent = statusNotes[status];
+  statusNote.textContent = status === "Unavailable" && data && data.last_device_reading_at
+    ? `${statusNotes[status]} Last reading: ${new Intl.DateTimeFormat("en-NG", {
+      dateStyle: "medium",
+      timeStyle: "short",
+      timeZone: "Africa/Lagos"
+    }).format(new Date(data.last_device_reading_at))} (Africa/Lagos).`
+    : statusNotes[status];
   scene.className = `overview-pond-scene ${statusClasses[status]}`;
   inspectButton.disabled = !data;
 
@@ -473,7 +631,7 @@ async function fetchDevices() {
   if (!response.ok) throw new Error(data.detail || "Unable to load devices.");
 
   document.getElementById("overview-paired-device-count").textContent =
-    data.filter(device => device.status === "paired").length;
+    data.filter(device => device.pairing_status === "paired").length;
 
   const list = document.getElementById("devices-list");
   list.replaceChildren();
@@ -496,12 +654,19 @@ async function fetchDevices() {
     const deviceId = document.createElement("strong");
     deviceId.className = "font-mono text-white";
     deviceId.textContent = device.device_id;
-    const status = document.createElement("span");
-    status.className = device.status === "paired"
+    const connectionStatus = document.createElement("span");
+    connectionStatus.className = device.status === "Online"
       ? "rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-xs font-semibold text-emerald-300"
-      : "rounded-full border border-slate-700 bg-slate-800 px-2 py-0.5 text-xs font-semibold text-slate-300";
-    status.textContent = device.status === "paired" ? "Paired" : "Not paired";
-    heading.append(deviceId, status);
+      : "rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-xs font-semibold text-amber-200";
+    connectionStatus.textContent = device.status || "Never connected";
+    const pairingStatus = document.createElement("span");
+    pairingStatus.className = "rounded-full border border-slate-700 bg-slate-800 px-2 py-0.5 text-xs font-semibold text-slate-300";
+    pairingStatus.textContent = device.pairing_status !== "paired"
+      ? "Not paired"
+      : device.last_reading_at
+        ? "Paired"
+        : "Paired, waiting for first reading";
+    heading.append(deviceId, connectionStatus, pairingStatus);
     card.appendChild(heading);
 
     const details = document.createElement("p");
@@ -511,10 +676,21 @@ async function fetchDevices() {
       : "Pond: —";
     const lastSeen = document.createElement("p");
     lastSeen.className = "mt-1 text-xs text-slate-400";
-    lastSeen.textContent = `Last seen: ${device.last_seen_at ? new Date(device.last_seen_at).toLocaleString() : "Never"}`;
+    if (device.last_seen_at) {
+      const lastSeenDate = new Date(device.last_seen_at);
+      const minutesAgo = Math.max(0, Math.floor((Date.now() - lastSeenDate.getTime()) / 60000));
+      const localTime = new Intl.DateTimeFormat("en-NG", {
+        dateStyle: "medium",
+        timeStyle: "short",
+        timeZone: "Africa/Lagos"
+      }).format(lastSeenDate);
+      lastSeen.textContent = `Last seen ${minutesAgo} minutes ago (${localTime}, Africa/Lagos)`;
+    } else {
+      lastSeen.textContent = "Last seen: Never";
+    }
     card.append(details, lastSeen);
 
-    if (device.status === "paired") {
+    if (device.pairing_status === "paired") {
       const removeButton = document.createElement("button");
       removeButton.type = "button";
       removeButton.className = "mt-3 rounded border border-red-500/30 px-3 py-1 text-xs font-semibold text-red-300 hover:bg-red-500/10";
@@ -540,6 +716,7 @@ async function fetchReferences() {
   });
   if (!res.ok) throw new Error("Unable to load fish reference ranges.");
   const references = await res.json();
+  fishReferenceRanges = references;
   fishReferences = references;
   const tbody = document.getElementById("reference-table-body");
   tbody.replaceChildren(...references.map(reference => {
@@ -569,6 +746,9 @@ async function fetchReferences() {
       manual: "Manual test kit",
       calculated: "Calculated NH3"
     }[reference.input_method] || reference.input_method;
+    [
+      reference.species,
+      reference.profile_status || "Unknown",
     const profileStatus = reference.profile_status === "APPROVED" ? "APPROVED" : "DRAFT";
     [
       reference.species,
@@ -577,6 +757,8 @@ async function fetchReferences() {
       inputSource,
       safe,
       warning,
+      danger,
+      reference.parameter_approval_note || reference.approval_note || "—"
       danger
     ].forEach(value => {
       const cell = document.createElement("td");
@@ -597,6 +779,7 @@ async function fetchReferences() {
     (reference.sources || []).forEach(source => {
       sourceParts.push(`${source.title} ${source.url} ${source.note}`);
     });
+    sourceCell.textContent = sourceParts.join(" ") || "No source information";
     sourceCell.textContent = sourceParts.join(" ");
     row.appendChild(sourceCell);
     return row;
@@ -638,13 +821,48 @@ async function fetchNotifications() {
     const title = document.createElement("h3");
     title.className = "notification-card-title font-semibold text-white";
     title.textContent = `${item.severity}: ${item.affected_parameter}`;
-    const description = document.createElement("p");
-    description.className = "notification-card-description text-sm text-slate-300 mt-1";
-    description.textContent = item.possible_problem;
-    const solution = document.createElement("p");
-    solution.className = "notification-card-solution text-sm text-emerald-300 mt-2";
-    solution.textContent = item.proposed_solution;
-    card.append(title, description, solution);
+    const details = document.createElement("div");
+    details.className = "mt-2 space-y-1 text-sm text-slate-300";
+    [
+      ["Measured value", item.actual_reading || "Value unavailable"],
+      ["Range used", item.recommended_range || "Range unavailable"],
+      ["Reason", item.possible_problem || "Reason unavailable"],
+      ["Suggested action", item.proposed_solution || "Action unavailable"],
+      ["Source", formatReadingSource(item.reading_source)],
+      ["Reading time", formatReadingTimestamp(item.reading_timestamp)]
+    ].forEach(([label, text]) => {
+      const line = document.createElement("p");
+      const labelElement = document.createElement("strong");
+      labelElement.className = "text-slate-100";
+      labelElement.textContent = `${label}: `;
+      line.append(labelElement, document.createTextNode(text));
+      details.appendChild(line);
+    });
+
+    if (item.reference_text || (item.sources && item.sources.length > 0)) {
+      const sources = document.createElement("div");
+      sources.className = "mt-2 border-t border-slate-800 pt-2 text-xs text-slate-400";
+      if (item.reference_text) {
+        const reference = document.createElement("p");
+        reference.textContent = item.reference_text;
+        sources.appendChild(reference);
+      }
+      (item.sources || []).forEach(source => {
+        const sourceLine = document.createElement("p");
+        sourceLine.className = "mt-1";
+        const link = document.createElement("a");
+        link.href = source.url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.className = "text-cyan-300 underline";
+        link.textContent = source.title;
+        sourceLine.append(link, document.createTextNode(` — ${source.note}`));
+        sources.appendChild(sourceLine);
+      });
+      details.appendChild(sources);
+    }
+
+    card.append(title, details);
     return card;
   }));
   if (notifications.length === 0) {
@@ -662,10 +880,33 @@ function renderStatusBadge(status) {
     return `<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-500/15 text-amber-400 border border-amber-500/30">ALERT</span>`;
   } else if (status === "ENDANGERED") {
     return `<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-red-500/15 text-red-400 border border-red-500/30">ENDANGERED</span>`;
+  } else if (status === "Unavailable") {
+    return `<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-800 text-slate-300 border border-slate-600">Unavailable</span>`;
   }
   return `<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700">DATA UNAVAILABLE</span>`;
 }
 
+function formatReadingSource(source, fallback) {
+  const value = source || fallback;
+  return {
+    manual: "Manual test kit",
+    calculated: "Calculated NH3",
+    sensor: "Sensor"
+  }[value] || value || "Source unavailable";
+}
+
+function formatReadingTimestamp(timestamp) {
+  if (!timestamp) return "Reading time unavailable";
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return "Reading time unavailable";
+  return `${new Intl.DateTimeFormat("en-NG", {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: "Africa/Lagos"
+  }).format(date)} (Africa/Lagos)`;
+}
+
+function renderParameterCard(param) {
 function renderParameterCard(param, parameters = []) {
   const card = document.createElement("article");
   card.className = "bg-slate-900 border border-slate-800 rounded-xl p-5";
@@ -713,6 +954,12 @@ function renderParameterCard(param, parameters = []) {
   status.className = `inline-flex mt-3 rounded-full border px-2.5 py-1 text-xs font-bold ${statusStyles[param.status] || statusStyles["Not assessed"]}`;
   status.textContent = param.status || "Not assessed";
 
+  card.append(heading, value, status);
+  if (param.parameter_approval_note) {
+    const approvalNote = document.createElement("p");
+    approvalNote.className = "mt-2 text-xs text-amber-200";
+    approvalNote.textContent = param.parameter_approval_note;
+    card.appendChild(approvalNote);
   card.append(heading, value);
   if (param.status !== "Not assessed") card.appendChild(status);
   if (param.input_method === "calculated") {
@@ -748,6 +995,8 @@ function renderParameterCard(param, parameters = []) {
     addDetail("Range used", param.range_used);
     addDetail("Reason", param.reason);
     addDetail("Suggested action", param.suggested_action);
+    addDetail("Source", formatReadingSource(param.reading_source, param.input_method));
+    addDetail("Reading time", formatReadingTimestamp(param.timestamp));
     addDetail(
       "Source",
       param.input_method === "manual"
@@ -815,7 +1064,7 @@ async function inspectPond(pondId) {
   await loadPondDetails();
 }
 
-async function loadPondDetails() {
+async function loadPondDetails(loadChart = true) {
   const pondId = document.getElementById("monitor-pond-select").value;
   if (!pondId) return;
 
@@ -828,6 +1077,15 @@ async function loadPondDetails() {
   renderOverviewPond(data);
 
   const profileNotice = document.getElementById("threshold-profile-notice");
+  const unapprovedProfiles = [...new Set(
+    data.parameters.map(parameter => parameter.profile_status).filter(
+      profileStatus => profileStatus && profileStatus !== "APPROVED"
+    )
+  )];
+  profileNotice.textContent = unapprovedProfiles.length
+    ? `Threshold profile status: ${unapprovedProfiles.join(", ")}`
+    : "";
+  profileNotice.classList.toggle("hidden", unapprovedProfiles.length === 0);
   profileNotice.textContent = getSpeciesProfileNotice(data.profile_status);
   profileNotice.classList.toggle("hidden", data.profile_status === "APPROVED");
 
@@ -861,7 +1119,7 @@ async function loadPondDetails() {
     parameter => renderParameterCard(parameter, data.parameters)
   ));
 
-  await loadParameterChart();
+  if (loadChart) await loadParameterChart();
 }
 
 function updateChartMode() {
@@ -1022,6 +1280,7 @@ async function loadParameterChart() {
 // ==================== MANUAL ENTRY & SIMULATOR ====================
 async function submitManualEntry(e) {
   e.preventDefault();
+  const form = e.currentTarget;
   const pondId = parseInt(document.getElementById("manual-pond-id").value);
   const ammVal = document.getElementById("manual-ammonia").value;
   const doVal = document.getElementById("manual-do").value;
@@ -1033,20 +1292,23 @@ async function submitManualEntry(e) {
     is_demo: false
   };
 
-  const res = await fetch(`${API_BASE}/api/monitoring/ingest/manual`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}`
+  const data = await runFormAction(form, signal => requestJson(
+    `${API_BASE}/api/monitoring/ingest/manual`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
+      body: JSON.stringify(payload)
     },
-    body: JSON.stringify(payload)
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    alert(data.detail || "Error saving manual entry");
-    return;
-  }
-  alert(`Saved! Pond status is now: ${data.pond_status}`); document.getElementById("manual-ammonia").value = ""; document.getElementById("manual-do").value = ""; await refreshAllData(); }
+    signal
+  ));
+  if (!data) return;
+  document.getElementById("manual-ammonia").value = "";
+  document.getElementById("manual-do").value = "";
+  await refreshAllData();
+}
 
 async function submitDemoSensorPacket(e) {
   e.preventDefault();
-
   const sysCodeInput = document.getElementById("sim-sys-code");
   if (!validateEspDeviceId(sysCodeInput, document.getElementById("sim-sys-code-error"))) return;
   const sysCode = sysCodeInput.value;
@@ -1085,31 +1347,88 @@ function showDeviceFeedback(message, isError) {
   feedback.className = `text-sm ${isError ? "text-red-400" : "text-emerald-300"}`;
 }
 
+async function lookupPairDeviceStatus(signal) {
+  const deviceId = document.getElementById("pair-device-id").value.trim().toUpperCase();
+  const note = document.getElementById("pair-device-status");
+  const sequence = ++deviceStatusLookupSequence;
+  if (!deviceId) {
+    note.textContent = "";
+    note.classList.add("hidden");
+    return null;
+  }
+
+  try {
+    const response = await fetch(
+      `${API_BASE}/api/devices/status/${encodeURIComponent(deviceId)}`,
+      { headers: { Authorization: `Bearer ${authToken}` }, signal }
+    );
+    const data = await response.json();
+    if (!response.ok) {
+      if (response.status === 404) {
+        if (sequence === deviceStatusLookupSequence) {
+          note.textContent = "Device ID not found.";
+          note.className = "mt-1 text-xs text-amber-200";
+        }
+        cachedPairDeviceStatus = null;
+        return null;
+      }
+      throw new Error(data.detail || "Unable to check device status.");
+    }
+
+    if (sequence !== deviceStatusLookupSequence) return null;
+    cachedPairDeviceStatus = { deviceId, data };
+    note.textContent = data.status === "Offline" || data.status === "Never connected"
+      ? "This device has not connected yet. Pair anyway?"
+      : `Device status: ${data.status}.`;
+    note.className = `mt-1 text-xs ${data.status === "Online" ? "text-emerald-300" : "text-amber-200"}`;
+    return data;
+  } catch (error) {
+    if (sequence === deviceStatusLookupSequence) {
+      note.textContent = error.message || "Unable to check device status.";
+      note.className = "mt-1 text-xs text-red-300";
+    }
+    if (signal) throw error;
+    return null;
+  }
+}
+
 async function handlePairDevice(event) {
   event.preventDefault();
   const form = event.currentTarget;
+  const deviceId = document.getElementById("pair-device-id").value.trim().toUpperCase();
   const payload = {
-    device_id: document.getElementById("pair-device-id").value.trim().toUpperCase(),
+    device_id: deviceId,
     pairing_code: document.getElementById("pairing-code").value.trim().toUpperCase(),
     pond_id: Number(document.getElementById("device-pond-id").value)
   };
-  try {
-    const response = await fetch(`${API_BASE}/api/devices/pair`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${authToken}`
+  const data = await runFormAction(form, async signal => {
+    const cached = cachedPairDeviceStatus?.deviceId === deviceId
+      ? cachedPairDeviceStatus.data
+      : await lookupPairDeviceStatus(signal);
+    if (
+      cached &&
+      (cached.status === "Offline" || cached.status === "Never connected") &&
+      !window.confirm("This device has not connected yet. Pair anyway?")
+    ) {
+      throw new Error("Pairing cancelled.");
+    }
+    return requestJson(
+      `${API_BASE}/api/devices/pair`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${authToken}`
+        },
+        body: JSON.stringify(payload)
       },
-      body: JSON.stringify(payload)
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.detail || "Unable to pair device.");
-    form.reset();
-    showDeviceFeedback(`Device ${data.device_id} is paired to the selected pond.`, false);
-    await refreshAllData();
-  } catch (error) {
-    showDeviceFeedback(error.message || "Unable to pair device.", true);
-  }
+      signal
+    );
+  });
+  if (!data) return;
+  form.reset();
+  cachedPairDeviceStatus = null;
+  await refreshAllData();
 }
 
 async function handleUnpairDevice(deviceId) {
@@ -1130,28 +1449,27 @@ async function handleUnpairDevice(deviceId) {
 
 async function handleCreateDevices(event) {
   event.preventDefault();
+  const form = event.currentTarget;
   hideDeviceCredentials();
   const count = Number(document.getElementById("device-create-count").value);
-  try {
-    const response = await fetch(`${API_BASE}/api/devices/`, {
+  const data = await runFormAction(form, signal => requestJson(
+    `${API_BASE}/api/devices/`,
+    {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${authToken}`
       },
       body: JSON.stringify({ count })
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.detail || "Unable to create devices.");
-    document.getElementById("device-credentials-output").textContent = data.devices.map(device =>
-      `Device ID: ${device.device_id}\nDevice key: ${device.device_key}\nPairing code: ${device.pairing_code}`
-    ).join("\n\n");
-    document.getElementById("device-credentials").classList.remove("hidden");
-    showDeviceFeedback(`${data.devices.length} device credential set(s) created. Save them before hiding this panel.`, false);
-    await fetchDevices();
-  } catch (error) {
-    showDeviceFeedback(error.message || "Unable to create devices.", true);
-  }
+    },
+    signal
+  ));
+  if (!data) return;
+  document.getElementById("device-credentials-output").textContent = data.devices.map(device =>
+    `Device ID: ${device.device_id}\nDevice key: ${device.device_key}\nPairing code: ${device.pairing_code}`
+  ).join("\n\n");
+  document.getElementById("device-credentials").classList.remove("hidden");
+  await refreshAfterSavedAction(form, fetchDevices);
 }
 
 function hideDeviceCredentials() {
@@ -1246,6 +1564,7 @@ async function handleRegisterSystem(event) {
 
 async function handleRegisterPond(event) {
   event.preventDefault();
+  const form = event.currentTarget;
   const payload = {
     pond_id_code: document.getElementById("new-pond-code").value.trim(),
     name: document.getElementById("new-pond-name").value.trim(),
@@ -1260,44 +1579,41 @@ async function handleRegisterPond(event) {
       ? Number(document.getElementById("new-pond-farmer").value)
       : null
   };
-  try {
-    const response = await fetch(`${API_BASE}/api/ponds/`, {
+  const data = await runFormAction(form, signal => requestJson(
+    `${API_BASE}/api/ponds/`,
+    {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
       body: JSON.stringify(payload)
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.detail || "Unable to register pond.");
-    event.target.reset();
-    alert(`Pond ${data.pond_id_code} registered successfully.`);
-    await refreshAllData();
-  } catch (error) {
-    showDeviceFeedback(error.message, true);
-  }
+    },
+    signal
+  ));
+  if (!data) return;
+  form.reset();
+  await refreshAfterSavedAction(form, refreshAllData);
 }
 
 async function handleCreateStaff(event) {
   event.preventDefault();
+  const form = event.currentTarget;
   const payload = {
     full_name: document.getElementById("staff-name").value.trim(),
     username: document.getElementById("staff-username").value.trim(),
     password: document.getElementById("staff-password").value,
     role: document.getElementById("staff-role").value
   };
-  try {
-    const response = await fetch(`${API_BASE}/api/auth/create-staff`, {
+  const data = await runFormAction(form, signal => requestJson(
+    `${API_BASE}/api/auth/create-staff`,
+    {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
       body: JSON.stringify(payload)
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.detail || "Unable to create staff account.");
-    event.target.reset();
-    alert(`Staff account ${data.username} created successfully.`);
-    await fetchAdminSystemsAndStaff();
-  } catch (error) {
-    showDeviceFeedback(error.message, true);
-  }
+    },
+    signal
+  ));
+  if (!data) return;
+  form.reset();
+  await refreshAfterSavedAction(form, fetchAdminSystemsAndStaff);
 }
 
 // ==================== FARM SETUP PRESENTATION ====================
@@ -1349,6 +1665,16 @@ function renderFarmSetup() {
     select.value = pond.fish_species;
     select.disabled = currentUser.role !== "admin";
     select.addEventListener("change", () => updatePondSpecies(pond.id, select));
+    card.append(title, speciesLabel, select);
+    const profileStatus = fishReferenceRanges.find(
+      reference => reference.species === pond.fish_species
+    )?.profile_status;
+    if (profileStatus && profileStatus !== "APPROVED") {
+      const speciesNotice = document.createElement("p");
+      speciesNotice.className = "mt-2 text-xs text-amber-300";
+      speciesNotice.textContent = `Threshold profile status: ${profileStatus}`;
+      card.appendChild(speciesNotice);
+    }
     const speciesNotice = document.createElement("p");
     const speciesReference = fishReferences.find(
       reference => reference.species === pond.fish_species
