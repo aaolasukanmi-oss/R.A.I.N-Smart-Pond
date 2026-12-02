@@ -7,14 +7,14 @@ from sqlalchemy import create_engine, inspect
 from sqlalchemy.orm import Session
 
 from app.api.monitoring import HardwarePayload, ingest_sensor_data
-from app.api.ponds import update_pond_assignments
+from app.api.ponds import create_pond, update_pond_assignments
 from app.core.database import Base
 from app.core.schema_upgrade import upgrade_sqlite_schema
 from app.models.devices import Device, DeviceReading
 from app.models.monitoring import FishReferenceRange, SensorReading
 from app.models.pond import Farm, Pond
 from app.models.user import User
-from app.schemas.pond import PondUpdate
+from app.schemas.pond import PondCreate, PondUpdate
 from app.services.assessment_engine import (
     CALCULATED_AMMONIA_PARAMETER,
     latest_parameter_reading,
@@ -269,6 +269,37 @@ class ThresholdAssessmentTests(unittest.TestCase):
 
             self.assertEqual(updated.fish_species, "Tilapia")
             self.assertEqual(db.get(Pond, pond.id).fish_species, "Tilapia")
+        engine.dispose()
+
+    def test_pond_can_be_registered_without_staff_assignments(self):
+        engine = create_engine("sqlite:///:memory:")
+        Base.metadata.create_all(bind=engine)
+        with Session(engine) as db:
+            admin = User(
+                username="admin",
+                hashed_password="test-hash",
+                role="admin",
+            )
+            db.add(admin)
+            db.commit()
+            farm = Farm(name="Test farm", admin_id=admin.id)
+            db.add(farm)
+            db.commit()
+            admin.farm_id = farm.id
+            db.commit()
+
+            pond = create_pond(
+                PondCreate(
+                    pond_id_code="POND-001",
+                    name="North pond",
+                    fish_species="Catfish",
+                ),
+                db,
+                admin,
+            )
+
+            self.assertIsNone(pond.manager_id)
+            self.assertIsNone(pond.farmer_id)
         engine.dispose()
 
     def test_calculated_ammonia_uses_fresh_inputs_and_nh3_formula(self):
