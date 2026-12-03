@@ -1267,30 +1267,6 @@
   box-shadow: 0 5px 14px rgba(16, 59, 59, 0.1);
 }
 
-#dashboard-screen .manual-demo-card {
-  background: linear-gradient(160deg, #fff 0%, #fffdf7 100%) !important;
-  border-color: #e7ca7b !important;
-}
-
-#dashboard-screen .manual-demo-card > .flex:first-child > span {
-  color: #80530c !important;
-  background: #fff3d4 !important;
-  border: 1px solid #f0d293;
-  border-radius: 999px;
-  letter-spacing: 0.07em;
-}
-
-#dashboard-screen .manual-demo-card button[type="submit"] {
-  color: #fff !important;
-  background: #80530c !important;
-  border: 1px solid #80530c;
-}
-
-#dashboard-screen .manual-demo-card button[type="submit"]:hover {
-  background: #684308 !important;
-  border-color: #684308;
-}
-
 #dashboard-screen #sec-ponds-manage > .pond-management-header {
   padding: clamp(18px, 2.2vw, 26px);
   background: #fff;
@@ -1689,10 +1665,6 @@
 
   #dashboard-screen #admin-device-panel #device-create-form button {
     align-self: stretch;
-  }
-
-  #dashboard-screen .manual-demo-card .grid.grid-cols-2 {
-    grid-template-columns: minmax(0, 1fr);
   }
 
   #dashboard-screen #sec-monitoring > div:first-child > div:last-child {
@@ -2155,15 +2127,13 @@
   border-color: var(--pond-line);
 }
 
-#dashboard-screen #device-credentials,
-#dashboard-screen .manual-demo-card {
+#dashboard-screen #device-credentials {
   color: #fcd34d;
   background: rgba(251, 191, 36, 0.09) !important;
   border-color: rgba(251, 191, 36, 0.3) !important;
 }
 
-#dashboard-screen #device-credentials > p:first-child,
-#dashboard-screen .manual-demo-card > .flex:first-child > span {
+#dashboard-screen #device-credentials > p:first-child {
   color: #fcd34d !important;
   background: rgba(251, 191, 36, 0.13) !important;
   border-color: rgba(251, 191, 36, 0.3) !important;
@@ -2177,17 +2147,6 @@
 
 #dashboard-screen #device-credentials button {
   color: #fcd34d !important;
-}
-
-#dashboard-screen .manual-demo-card button[type="submit"] {
-  color: #050d12 !important;
-  background: #fbbf24 !important;
-  border-color: #fbbf24 !important;
-}
-
-#dashboard-screen .manual-demo-card button[type="submit"]:hover {
-  background: #fcd34d !important;
-  border-color: #fcd34d !important;
 }
 
 #dashboard-screen #dashboard-error,

@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from sqlalchemy import desc
+from sqlalchemy import desc, or_
 from sqlalchemy.orm import Session
 
 from app.models.devices import Device, DeviceReading
@@ -29,7 +29,10 @@ def latest_device_reading(
     device_id: str,
     paired_at: Optional[datetime] = None,
 ) -> Optional[datetime]:
-    query = db.query(DeviceReading.timestamp).filter(DeviceReading.device_id == device_id)
+    query = db.query(DeviceReading.timestamp).filter(
+        DeviceReading.device_id == device_id,
+        or_(DeviceReading.is_demo.is_(False), DeviceReading.is_demo.is_(None)),
+    )
     if paired_at is not None:
         query = query.filter(DeviceReading.timestamp >= paired_at)
     return query.order_by(desc(DeviceReading.timestamp)).scalar()

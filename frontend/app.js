@@ -97,6 +97,10 @@ function setupActionFormValidation() {
   });
 }
 
+function isConductivityParameter(value) {
+  return typeof value === "string" && /conductivity|salinity/i.test(value);
+}
+
 function formMessageRegion(form) {
   let message = form.querySelector("[data-form-message]");
   if (!message) {
@@ -138,14 +142,17 @@ function readableRequestError(status, detail) {
   return description || "The request could not be completed. Please try again.";
 }
 
+async function readJsonResponse(response) {
+  try {
+    return await response.json();
+  } catch {
+    throw new Error(`Server error (${response.status})`);
+  }
+}
+
 async function requestJson(url, options, signal) {
   const response = await fetch(url, { ...options, signal });
-  let data;
-  try {
-    data = await response.json();
-  } catch {
-    data = {};
-  }
+  const data = await readJsonResponse(response);
   if (!response.ok) {
     throw new Error(readableRequestError(response.status, data.detail));
   }
@@ -213,8 +220,7 @@ function validateEspDeviceId(input, errorElement) {
 
 function setupEspDeviceIdValidation() {
   const deviceIdFields = [
-    { formId: "system-register-form", inputId: "new-sys-code", errorId: "new-sys-code-error" },
-    { formId: "demo-sensor-form", inputId: "sim-sys-code", errorId: "sim-sys-code-error" }
+    { formId: "system-register-form", inputId: "new-sys-code", errorId: "new-sys-code-error" }
   ];
 
   deviceIdFields.forEach(({ formId, inputId, errorId }) => {
@@ -428,7 +434,7 @@ async function refreshStatusViews() {
 async function fetchPonds(loadSelectedDetails = true) {
   const res = await fetch(`${API_BASE}/api/ponds/`, { headers: { Authorization: `Bearer ${authToken}` }
   });
-  const data = await res.json();
+  const data = await readJsonResponse(res);
   if (!res.ok) throw new Error(data.detail || "Unable to load ponds.");
   userPonds = data;
   renderFarmSetup();
@@ -576,7 +582,10 @@ function renderOverviewPond(data) {
   let latestReading = null;
   let latestTimestamp = Number.NEGATIVE_INFINITY;
   (data.parameters || []).forEach(parameter => {
-    if (parameter.value === null || parameter.value === undefined || parameter.value === "") return;
+    if (
+      parameter.parameter_id === "conductivity_us_cm"
+      || !hasReadingValue(parameter.value)
+    ) return;
     const timestamp = Date.parse(parameter.timestamp || "");
     if (!latestReading || (Number.isFinite(timestamp) && timestamp > latestTimestamp)) {
       latestReading = parameter;
@@ -597,8 +606,7 @@ function renderOverviewPond(data) {
   const sourceLabel = latestReading.input_method === "manual"
     ? "Manual test kit"
     : latestReading.input_method === "calculated" ? "Calculated NH3" : "Sensor";
-  const demoLabel = latestReading.is_demo ? " · Demo data" : "";
-  readingMeta.textContent = `${latestReading.parameter_name} · ${sourceLabel} · ${timestampLabel}${demoLabel}`;
+  readingMeta.textContent = `${latestReading.parameter_name} · ${sourceLabel} · ${timestampLabel}`;
 }
 
 async function selectOverviewPond() {
@@ -630,7 +638,7 @@ async function fetchDevices() {
   const response = await fetch(`${API_BASE}/api/devices/`, {
     headers: { Authorization: `Bearer ${authToken}` }
   });
-  const data = await response.json();
+  const data = await readJsonResponse(response);
   if (!response.ok) throw new Error(data.detail || "Unable to load devices.");
 
   document.getElementById("overview-paired-device-count").textContent =
@@ -815,98 +823,57 @@ async function fetchReferences() {
   }
   const rows = [];
   catalogs.forEach(catalog => {
-    catalog.limits.forEach(limit => {
-      const row = document.createElement("tr");
-      row.className = "border-b border-slate-800 text-slate-300";
-      const cells = [
-        `${catalog.species.display_name} (${catalog.species.scientific_name})`,
-        limit.parameter.label,
-        limit.parameter.unit || "—",
-        formatSpeciesRange(limit.safe_min, limit.safe_max, limit.parameter.unit),
-        formatSpeciesRange(limit.warn_min, limit.warn_max, limit.parameter.unit)
-      ];
-      cells.forEach(value => {
-        const cell = document.createElement("td");
-        cell.className = "py-3 px-4";
-        cell.textContent = value;
-        row.appendChild(cell);
-      });
-      const sourceCell = document.createElement("td");
-      sourceCell.className = "py-3 px-4";
-      if (limit.sources.length === 0) {
-        sourceCell.textContent = "No source";
-      } else {
-        limit.sources.forEach((source, index) => {
-          if (index > 0) sourceCell.appendChild(document.createTextNode(", "));
-          const link = document.createElement("a");
-          link.href = source.url;
-          link.target = "_blank";
-          link.rel = "noopener noreferrer";
-          link.className = "text-cyan-700 underline";
-          link.textContent = source.title;
-          sourceCell.appendChild(link);
+    catalog.limits
+      .filter(limit => limit.parameter.id !== "conductivity_us_cm")
+      .forEach(limit => {
+        const row = document.createElement("tr");
+        row.className = "border-b border-slate-800 text-slate-300";
+        const cells = [
+          `${catalog.species.display_name} (${catalog.species.scientific_name})`,
+          limit.parameter.label,
+          limit.parameter.unit || "—",
+          formatSpeciesRange(limit.safe_min, limit.safe_max, limit.parameter.unit),
+          formatSpeciesRange(limit.warn_min, limit.warn_max, limit.parameter.unit)
+        ];
+        cells.forEach(value => {
+          const cell = document.createElement("td");
+          cell.className = "py-3 px-4";
+          cell.textContent = value;
+          row.appendChild(cell);
         });
-      }
-      row.appendChild(sourceCell);
-      rows.push(row);
-    });
+        const sourceCell = document.createElement("td");
+        sourceCell.className = "py-3 px-4";
+        if (limit.sources.length === 0) {
+          sourceCell.textContent = "No source";
+        } else {
+          limit.sources.forEach((source, index) => {
+            if (index > 0) sourceCell.appendChild(document.createTextNode(", "));
+            const link = document.createElement("a");
+            link.href = source.url;
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+            link.className = "text-cyan-700 underline";
+            link.textContent = source.title;
+            sourceCell.appendChild(link);
+          });
+        }
+        row.appendChild(sourceCell);
+        rows.push(row);
+      });
   });
   tbody.replaceChildren(...rows);
   renderFarmSetup();
-}
-
-async function renderPondReferenceLimits(speciesId) {
-  const tbody = document.getElementById("pond-reference-limits-body");
-  if (!speciesId) {
-    const row = document.createElement("tr");
-    row.innerHTML = '<td colspan="5" class="py-3 text-slate-500">Choose a species to view reference limits.</td>';
-    tbody.replaceChildren(row);
-    return;
-  }
-
-  const catalog = await fetchSpeciesLimits(speciesId);
-  const rows = catalog.limits.map(limit => {
-    const row = document.createElement("tr");
-    const values = [
-      limit.parameter.label,
-      limit.parameter.unit || "—",
-      formatSpeciesRange(limit.safe_min, limit.safe_max, limit.parameter.unit),
-      formatSpeciesRange(limit.warn_min, limit.warn_max, limit.parameter.unit)
-    ];
-    values.forEach(value => {
-      const cell = document.createElement("td");
-      cell.className = "py-2 pr-4 text-slate-300";
-      cell.textContent = value;
-      row.appendChild(cell);
-    });
-    const sourceCell = document.createElement("td");
-    sourceCell.className = "py-2 text-slate-300";
-    if (limit.sources.length === 0) {
-      sourceCell.textContent = "No source";
-    } else {
-      limit.sources.forEach((source, index) => {
-        if (index > 0) sourceCell.appendChild(document.createTextNode(", "));
-        const link = document.createElement("a");
-        link.href = source.url;
-        link.target = "_blank";
-        link.rel = "noopener noreferrer";
-        link.className = "text-cyan-700 underline";
-        link.textContent = source.title;
-        sourceCell.appendChild(link);
-      });
-    }
-    row.appendChild(sourceCell);
-    return row;
-  });
-  tbody.replaceChildren(...rows);
 }
 
 async function fetchNotifications() {
   const res = await fetch(`${API_BASE}/api/monitoring/notifications`, {
     headers: { Authorization: `Bearer ${authToken}` }
   });
-  if (!res.ok) throw new Error("Unable to load notifications.");
-  const notifications = await res.json();
+  const data = await readJsonResponse(res);
+  if (!res.ok) throw new Error(data.detail || "Unable to load notifications.");
+  const notifications = data.filter(
+    item => !isConductivityParameter(item.affected_parameter)
+  );
   const unreadCount = notifications.filter(item => !item.is_read).length;
   document.getElementById("notif-count").textContent = unreadCount;
   document.getElementById("overview-unread-alert-count").textContent = unreadCount;
@@ -938,7 +905,7 @@ async function fetchNotifications() {
     const details = document.createElement("div");
     details.className = "mt-2 space-y-1 text-sm text-slate-300";
     [
-      ["Measured value", item.actual_reading || "Value unavailable"],
+      ["Measured value", hasReadingValue(item.actual_reading) ? item.actual_reading : "No reading"],
       ["Range used", item.recommended_range || "Range unavailable"],
       ["Reason", item.possible_problem || "Reason unavailable"],
       ["Suggested action", item.proposed_solution || "Action unavailable"],
@@ -1020,6 +987,20 @@ function formatReadingTimestamp(timestamp) {
   }).format(date)} (Africa/Lagos)`;
 }
 
+function hasReadingValue(value) {
+  return value !== null
+    && value !== undefined
+    && value !== ""
+    && !(typeof value === "string" && value.trim().toLowerCase() === "null");
+}
+
+function formatParameterValue(param) {
+  if (!hasReadingValue(param.value)) {
+    return "No reading";
+  }
+  return `${param.value}${param.unit ? ` ${param.unit}` : ""}`;
+}
+
 function renderParameterCard(param, parameters = []) {
   const card = document.createElement("article");
   card.className = "bg-slate-900 border border-slate-800 rounded-xl p-5";
@@ -1042,18 +1023,10 @@ function renderParameterCard(param, parameters = []) {
     sensor: "Sensor"
   }[param.input_method] || "Sensor";
   heading.append(name, sourceBadge);
-  if (param.is_demo) {
-    const demoBadge = document.createElement("span");
-    demoBadge.className = "text-[10px] uppercase px-2 py-0.5 rounded bg-amber-500/20 text-amber-300";
-    demoBadge.textContent = "Demo data";
-    heading.appendChild(demoBadge);
-  }
 
   const value = document.createElement("p");
   value.className = "text-2xl font-bold text-white mt-3";
-  value.textContent = param.value === null || param.value === undefined
-    ? "No reading"
-    : `${param.value}${param.unit ? ` ${param.unit}` : ""}`;
+  value.textContent = formatParameterValue(param);
 
   const statusStyles = {
     Safe: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
@@ -1068,6 +1041,23 @@ function renderParameterCard(param, parameters = []) {
   status.textContent = param.status || "Not assessed";
 
   card.append(heading, value);
+  const sourceLine = document.createElement("p");
+  sourceLine.className = "mt-2 text-xs text-slate-400";
+  const source = Array.isArray(param.sources)
+    ? param.sources.find(item => item.url)
+    : null;
+  if (source) {
+    const link = document.createElement("a");
+    link.href = source.url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.className = "text-cyan-300 underline";
+    link.textContent = `Source: ${source.title}`;
+    sourceLine.appendChild(link);
+  } else {
+    sourceLine.textContent = "Source: No source listed.";
+  }
+  card.appendChild(sourceLine);
   if (param.status) {
     card.appendChild(status);
   }
@@ -1084,9 +1074,7 @@ function renderParameterCard(param, parameters = []) {
     const totalValue = document.createElement("p");
     totalValue.className = "mt-2 text-xs text-slate-300";
     totalValue.textContent = `Total ammonia: ${
-      totalAmmonia && totalAmmonia.value !== null
-        ? `${totalAmmonia.value} ${totalAmmonia.unit || "mg/L"}`
-        : "No reading"
+      totalAmmonia ? formatParameterValue(totalAmmonia) : "No reading"
     }`;
     const explanation = document.createElement("p");
     explanation.className = "mt-1 text-xs text-slate-400";
@@ -1106,7 +1094,7 @@ function renderParameterCard(param, parameters = []) {
       details.appendChild(line);
     };
 
-    addDetail("Measured value", `${param.value}${param.unit ? ` ${param.unit}` : ""}`);
+    addDetail("Measured value", formatParameterValue(param));
     addDetail("Range used", param.range_used);
     addDetail(
       "Reason",
@@ -1117,35 +1105,8 @@ function renderParameterCard(param, parameters = []) {
           : param.reason
     );
     addDetail("Suggested action", param.suggested_action || "Record a current reading.");
-    addDetail("Source", formatReadingSource(param.reading_source, param.input_method));
+    addDetail("Reading source", formatReadingSource(param.reading_source, param.input_method));
     addDetail("Reading time", formatReadingTimestamp(param.timestamp));
-
-    if (param.reference_text || (param.sources && param.sources.length > 0)) {
-      const sourceBlock = document.createElement("div");
-      const sourceLabel = document.createElement("strong");
-      sourceLabel.className = "text-slate-100";
-      sourceLabel.textContent = "Source:";
-      sourceBlock.appendChild(sourceLabel);
-      if (param.reference_text) {
-        const reference = document.createElement("p");
-        reference.className = "mt-1";
-        reference.textContent = param.reference_text;
-        sourceBlock.appendChild(reference);
-      }
-      (param.sources || []).forEach(source => {
-        const sourceItem = document.createElement("p");
-        sourceItem.className = "mt-1";
-        const link = document.createElement("a");
-        link.href = source.url;
-        link.target = "_blank";
-        link.rel = "noopener noreferrer";
-        link.className = "text-cyan-300 underline";
-        link.textContent = source.title;
-        sourceItem.append(link, document.createTextNode(` — ${source.note}`));
-        sourceBlock.appendChild(sourceItem);
-      });
-      details.appendChild(sourceBlock);
-    }
 
     card.appendChild(details);
   }
@@ -1164,7 +1125,7 @@ async function loadPondDetails(loadChart = true) {
 
   const res = await fetch(`${API_BASE}/api/monitoring/pond/${pondId}/latest`, { headers: { Authorization: `Bearer ${authToken}` }
   });
-  const data = await res.json();
+  const data = await readJsonResponse(res);
   if (!res.ok) throw new Error(data.detail || "Unable to load pond details.");
 
   document.getElementById("overview-pond-select").value = String(data.pond_id);
@@ -1174,8 +1135,6 @@ async function loadPondDetails(loadChart = true) {
     data.species?.display_name || "Choose a species";
   document.getElementById("pond-scientific-name").textContent =
     data.species ? `(${data.species.scientific_name})` : "";
-  await renderPondReferenceLimits(data.species_id);
-
   // Assessment Banner
   const pill = document.getElementById("assessment-status-pill");
   pill.outerHTML = `<span id="assessment-status-pill">${renderStatusBadge(data.health_status)}</span>`;
@@ -1202,7 +1161,9 @@ async function loadPondDetails(loadChart = true) {
 
   // Render Parameter Cards
   const grid = document.getElementById("parameter-cards-grid");
-  grid.replaceChildren(...data.parameters.map(
+  grid.replaceChildren(...data.parameters
+    .filter(parameter => parameter.parameter_id !== "conductivity_us_cm")
+    .map(
     parameter => renderParameterCard(parameter, data.parameters)
   ));
 
@@ -1364,7 +1325,7 @@ async function loadParameterChart() {
   }
 }
 
-// ==================== MANUAL ENTRY & SIMULATOR ====================
+// ==================== MANUAL TEST KIT ENTRY ====================
 async function submitManualEntry(e) {
   e.preventDefault();
   const form = e.currentTarget;
@@ -1375,8 +1336,7 @@ async function submitManualEntry(e) {
   const payload = {
     pond_id: pondId,
     ammonia_total: ammVal !== "" ? parseFloat(ammVal) : null,
-    dissolved_oxygen: doVal !== "" ? parseFloat(doVal) : null,
-    is_demo: false
+    dissolved_oxygen: doVal !== "" ? parseFloat(doVal) : null
   };
 
   const data = await runFormAction(form, signal => requestJson(
@@ -1391,39 +1351,6 @@ async function submitManualEntry(e) {
   if (!data) return;
   document.getElementById("manual-ammonia").value = "";
   document.getElementById("manual-do").value = "";
-  await refreshAllData();
-}
-
-async function submitDemoSensorPacket(e) {
-  e.preventDefault();
-  const sysCodeInput = document.getElementById("sim-sys-code");
-  if (!validateEspDeviceId(sysCodeInput, document.getElementById("sim-sys-code-error"))) return;
-  const sysCode = sysCodeInput.value;
-  const tdsInput = document.getElementById("sim-tds").value;
-  const payload = {
-    system_id_code: sysCode,
-    temperature: parseFloat(document.getElementById("sim-temp").value),
-    ph: parseFloat(document.getElementById("sim-ph").value),
-    conductivity: parseFloat(document.getElementById("sim-cond").value),
-    turbidity: parseFloat(document.getElementById("sim-turb").value),
-    tds_ppm: tdsInput === "" ? null : parseFloat(tdsInput),
-    is_demo: true
-  };
-  const deviceKey = document.getElementById("sim-api-key").value.trim();
-  const res = await fetch(`${API_BASE}/api/monitoring/ingest/sensor`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Device-Key": deviceKey
-    },
-    body: JSON.stringify(payload)
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    alert(data.detail || "Sensor simulation failed");
-    return;
-  }
-  alert(`Demo sensor reading processed! Pond status: ${data.pond_status}`);
   await refreshAllData();
 }
 

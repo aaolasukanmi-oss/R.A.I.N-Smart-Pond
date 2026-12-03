@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from math import isfinite
 from typing import Optional
 
-from sqlalchemy import desc
+from sqlalchemy import desc, or_
 from sqlalchemy.orm import Session
 
 from app.models.devices import Device, DeviceReading
@@ -51,6 +51,7 @@ def _latest_readings(db: Session, pond_id: int, parameter_name: str, limit: int 
         .filter(
             SensorReading.pond_id == pond_id,
             SensorReading.parameter_name == parameter_name,
+            or_(SensorReading.is_demo.is_(False), SensorReading.is_demo.is_(None)),
         )
         .order_by(desc(SensorReading.timestamp))
         .limit(limit)
@@ -63,6 +64,7 @@ def _latest_readings(db: Session, pond_id: int, parameter_name: str, limit: int 
             Device.pond_id == pond_id,
             Device.status == "paired",
             DeviceReading.parameter_name == parameter_name,
+            or_(DeviceReading.is_demo.is_(False), DeviceReading.is_demo.is_(None)),
         )
         .order_by(desc(DeviceReading.timestamp))
         .limit(limit)
@@ -332,7 +334,6 @@ def pond_parameter_assessments(
             "input_method": input_method,
             "value": reading["value"],
             "timestamp": reading["timestamp"],
-            "is_demo": reading["is_demo"],
             "reading_source": input_method,
             "trend": reading["trend"],
             "stale": reading["stale"],
