@@ -10,21 +10,8 @@ SCHEMA_ADDITIONS = {
     "monitoring_systems": {
         "farm_id": "INTEGER",
     },
-    "fish_reference_ranges": {
-        "safe_min": "FLOAT",
-        "safe_max": "FLOAT",
-        "warning_min": "FLOAT",
-        "warning_max": "FLOAT",
-        "reference_text": "TEXT",
-        "design_note": "TEXT",
-        "reason_warning": "TEXT",
-        "reason_danger": "TEXT",
-        "suggested_action": "TEXT",
-        "sources": "JSON",
-        "profile_status": "VARCHAR",
-        "reference_values_pending": "BOOLEAN NOT NULL DEFAULT FALSE",
-        "approval_note": "TEXT",
-        "parameter_approval_note": "TEXT",
+    "ponds": {
+        "species_id": "VARCHAR REFERENCES fish_species(id)",
     },
     "notifications": {
         "reading_source": "VARCHAR",
@@ -60,21 +47,30 @@ def upgrade_sqlite_schema(engine: Engine) -> None:
                                 {"farm_id": first_farm_id},
                             )
 
+        if "ponds" in tables:
+            connection.execute(text(
+                "UPDATE ponds SET species_id = CASE lower(trim(fish_species)) "
+                "WHEN 'catfish' THEN 'catfish' "
+                "WHEN 'tilapia' THEN 'tilapia' "
+                "ELSE species_id END "
+                "WHERE species_id IS NULL"
+            ))
+            connection.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_ponds_species_id ON ponds (species_id)"
+            ))
+
         if "fish_reference_ranges" in tables:
             reference_columns = {
                 column["name"]
                 for column in inspect(connection).get_columns("fish_reference_ranges")
             }
-        else:
-            reference_columns = set()
-        if {"id", "species", "parameter_name"}.issubset(reference_columns):
-            connection.execute(text(
-                "DELETE FROM fish_reference_ranges "
-                "WHERE id NOT IN ("
-                "SELECT MIN(id) FROM fish_reference_ranges GROUP BY species, parameter_name"
-                ")"
-            ))
-            connection.execute(text(
-                "CREATE UNIQUE INDEX IF NOT EXISTS uq_fish_reference_species_parameter "
-                "ON fish_reference_ranges (species, parameter_name)"
-            ))
+            for column_name in (
+                "profile_status",
+                "reference_values_pending",
+                "approval_note",
+                "parameter_approval_note",
+            ):
+                if column_name in reference_columns:
+                    connection.execute(text(
+                        f"ALTER TABLE fish_reference_ranges DROP COLUMN {column_name}"
+                    ))

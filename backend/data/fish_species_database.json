@@ -1,0 +1,394 @@
+{
+  "schema_version": 3,
+  "description": "Fish species reference database for the pond page. One set of limits per species. A pond uses the limits of its species_id. Safe = inside safe range. Warning = outside safe but inside warning range. Danger = outside warning range. Missing or old reading = Incomplete, never Safe.",
+  "species": [
+    {
+      "id": "catfish",
+      "display_name": "Catfish",
+      "common_name": "African catfish",
+      "scientific_name": "Clarias gariepinus",
+      "water_type": "Freshwater",
+      "is_active": true
+    },
+    {
+      "id": "tilapia",
+      "display_name": "Tilapia",
+      "common_name": "Nile tilapia",
+      "scientific_name": "Oreochromis niloticus",
+      "water_type": "Freshwater",
+      "is_active": true
+    }
+  ],
+  "parameters": [
+    {
+      "id": "temperature_c",
+      "label": "Temperature",
+      "unit": "°C",
+      "input_source": "sensor",
+      "is_derived": false
+    },
+    {
+      "id": "ph",
+      "label": "pH",
+      "unit": "",
+      "input_source": "sensor",
+      "is_derived": false
+    },
+    {
+      "id": "dissolved_oxygen_mg_l",
+      "label": "Dissolved oxygen",
+      "unit": "mg/L",
+      "input_source": "manual or optional sensor",
+      "is_derived": false
+    },
+    {
+      "id": "ammonia_total_mg_l",
+      "label": "Ammonia, total (test kit)",
+      "unit": "mg/L",
+      "input_source": "manual test kit",
+      "is_derived": false
+    },
+    {
+      "id": "ammonia_nh3_mg_l",
+      "label": "Ammonia (un-ionized NH3, calculated)",
+      "unit": "mg/L",
+      "input_source": "calculated",
+      "is_derived": true
+    },
+    {
+      "id": "conductivity_us_cm",
+      "label": "Conductivity (salinity indicator)",
+      "unit": "µS/cm",
+      "input_source": "sensor",
+      "is_derived": false
+    },
+    {
+      "id": "tds_ppm",
+      "label": "TDS (dissolved solids)",
+      "unit": "ppm",
+      "input_source": "sensor",
+      "is_derived": false
+    },
+    {
+      "id": "turbidity",
+      "label": "Turbidity",
+      "unit": "sensor index",
+      "input_source": "sensor",
+      "is_derived": false
+    }
+  ],
+  "limits": [
+    {
+      "species_id": "catfish",
+      "parameter_id": "temperature_c",
+      "safe_min": 26,
+      "safe_max": 30,
+      "warn_min": 22,
+      "warn_max": 36,
+      "reference": "FAO_SEED: optimum 26-28 °C for fingerlings and adults, 30 °C for fry; below 22 °C and above 36 °C should be avoided (stated for larval development).",
+      "design_note": "Safe range 26-30 covers the adult and fry optimum. The 22 and 36 limits come from the larval statement and are used here as the Danger boundaries.",
+      "reason_warning": "Temperature is outside the best range for catfish, so feeding and growth can slow down.",
+      "reason_danger": "Temperature is at a level FAO says should be avoided, so fish can be seriously stressed.",
+      "suggested_action": "Check shade and water depth, and avoid feeding at the extremes.",
+      "source_ids": [
+        "FAO_SEED"
+      ]
+    },
+    {
+      "species_id": "catfish",
+      "parameter_id": "ph",
+      "safe_min": 6.5,
+      "safe_max": 8,
+      "warn_min": 6,
+      "warn_max": 9,
+      "reference": "FAO_SEED: pH 6.5 to 8.0 for nursery water, 6-9 for advanced fry.",
+      "design_note": "Safe uses the 6.5-8.0 nursery range. Warning extends to the 6-9 range given for fry.",
+      "reason_warning": "pH is drifting away from the best range, which stresses fish and raises ammonia toxicity when pH is high.",
+      "reason_danger": "pH is outside the range FAO gives for catfish.",
+      "suggested_action": "Check the water source and consider partial water change.",
+      "source_ids": [
+        "FAO_SEED"
+      ]
+    },
+    {
+      "species_id": "catfish",
+      "parameter_id": "dissolved_oxygen_mg_l",
+      "safe_min": 5,
+      "safe_max": null,
+      "warn_min": 3,
+      "warn_max": null,
+      "reference": "FAO_SEED: oxygen should not fall below 3 ppm for fingerlings and adults; 5 mg/L or more advised for larvae; oxygen depletion below 0.5 ppm needs more water exchange.",
+      "design_note": "3 mg/L is FAO's minimum, so it is the Danger boundary. 5 mg/L is a cautious early-warning level chosen by the project. African catfish can also breathe air, and FAO_THA recorded morning values of 0-3.2 mg/L in Clarias ponds.",
+      "reason_warning": "Oxygen is falling toward the minimum FAO gives for catfish.",
+      "reason_danger": "Oxygen is below the 3 mg/L minimum FAO gives, so fish can be stressed or die.",
+      "suggested_action": "Aerate or add fresh water and stop feeding until it recovers.",
+      "source_ids": [
+        "FAO_SEED"
+      ]
+    },
+    {
+      "species_id": "catfish",
+      "parameter_id": "ammonia_total_mg_l",
+      "safe_min": null,
+      "safe_max": null,
+      "warn_min": null,
+      "warn_max": null,
+      "reference": "The kit measures total ammonia. Only part of it is toxic NH3, and that share rises with pH and temperature.",
+      "design_note": "Show the entered value, the time it was entered and a note that it is total ammonia. The status is decided by the calculated NH3 entry (ammonia_nh3_mg_l), not by this number.",
+      "reason_warning": "",
+      "reason_danger": "",
+      "suggested_action": "",
+      "source_ids": []
+    },
+    {
+      "species_id": "catfish",
+      "parameter_id": "ammonia_nh3_mg_l",
+      "safe_min": null,
+      "safe_max": 0.05,
+      "warn_min": null,
+      "warn_max": 0.2,
+      "reference": "FAO_SEED gives NH3-N 0.1 mg/L optimum and 1.0 mg/L tolerance for advanced fry, without saying whether this is total or un-ionized ammonia. General fish-culture guidance puts the toxic level of un-ionized NH3 at about 0.02 to 0.05 mg/L.",
+      "design_note": "Limits were changed from the earlier total-ammonia values (0.1 and 1.0) to un-ionized NH3, because a test kit measures total ammonia and its toxic share depends on pH and temperature. 0.05 mg/L NH3 is the cautious general guidance. 0.2 mg/L is a project choice for the Danger boundary (it matches the level at which the tilapia review reports deaths from prolonged exposure). FAO's own values are less strict and come from fry.",
+      "reason_warning": "The toxic part of the ammonia (NH3) is above the best level, and it rises when pH and temperature are high.",
+      "reason_danger": "The toxic part of the ammonia (NH3) is at a level that can damage gills and kill fish.",
+      "suggested_action": "Change part of the water, feed less and remove leftover feed.",
+      "source_ids": [
+        "FAO_SEED"
+      ]
+    },
+    {
+      "species_id": "catfish",
+      "parameter_id": "conductivity_us_cm",
+      "safe_min": null,
+      "safe_max": null,
+      "warn_min": null,
+      "warn_max": null,
+      "reference": "FAO_SEED: salinity 10 ppt optimum and 15-16 ppt tolerance for advanced fry. Catfish are farmed in fresh water.",
+      "design_note": "No fixed limits yet. The homemade probe must be calibrated first. Compare with the pond's own normal value and flag large changes. Limits to be set during testing.",
+      "reason_warning": "Conductivity has changed a lot from this pond's normal value.",
+      "reason_danger": "Conductivity has changed sharply, so check the water source.",
+      "suggested_action": "Check for a leak, runoff or a change in the water supply.",
+      "source_ids": [
+        "FAO_SEED"
+      ]
+    },
+    {
+      "species_id": "catfish",
+      "parameter_id": "tds_ppm",
+      "safe_min": null,
+      "safe_max": null,
+      "warn_min": null,
+      "warn_max": null,
+      "reference": "No fisheries limit applies. TDS comes from conductivity.",
+      "design_note": "Show the value and trend only. Compare with the pond's own normal value and flag large changes after enough readings. Not salinity in ppt.",
+      "reason_warning": "TDS has changed a lot from this pond's normal value.",
+      "reason_danger": "TDS has changed sharply, so check the water source.",
+      "suggested_action": "Check for a leak, runoff, evaporation or a change in the water supply.",
+      "source_ids": []
+    },
+    {
+      "species_id": "catfish",
+      "parameter_id": "turbidity",
+      "safe_min": null,
+      "safe_max": null,
+      "warn_min": null,
+      "warn_max": null,
+      "reference": "FAO_SEED: when transparency is less than 20 cm, plankton density is too high (a Secchi disc measurement).",
+      "design_note": "The sensor does not measure Secchi depth or true NTU unless calibrated against a reference. Limits to be set during testing from the pond's own normal value.",
+      "reason_warning": "Water is getting cloudier, which can mean algae or leftover feed.",
+      "reason_danger": "Water is very cloudy, so oxygen may drop, especially at night.",
+      "suggested_action": "Reduce feeding and check for algae.",
+      "source_ids": [
+        "FAO_SEED"
+      ]
+    },
+    {
+      "species_id": "tilapia",
+      "parameter_id": "temperature_c",
+      "safe_min": 27,
+      "safe_max": 30,
+      "warn_min": 24,
+      "warn_max": 35,
+      "reference": "TIL_SRAC: optimum growth 27-29 °C, acceptable growth 25-32 °C. TIL_FAO: optimal growth 28-30 °C; below 24 °C and above 35 °C gives high egg mortality. TIL_REVIEW: 29-31 °C optimal, juveniles grew best at 26 and 30 °C, stress and disease at 37-38 °C, lethal minimum about 10-11 °C.",
+      "design_note": "Safe 27-30 is the overlap of the optimal ranges. Warning limits 24 and 35 are the FAO hatchery limits. Danger here means outside the range the sources call suitable, not necessarily lethal. The sources give lethal levels of about 10 °C (cold) and stress at 37-38 °C (heat).",
+      "reason_warning": "Temperature is outside the best range for tilapia, so feeding and growth can slow down.",
+      "reason_danger": "Temperature is outside the range the sources give as suitable, so fish can be stressed and become more open to disease.",
+      "suggested_action": "Check shade and water depth, and avoid heavy feeding at the extremes.",
+      "source_ids": [
+        "TIL_SRAC",
+        "TIL_FAO",
+        "TIL_REVIEW"
+      ]
+    },
+    {
+      "species_id": "tilapia",
+      "parameter_id": "ph",
+      "safe_min": 6.5,
+      "safe_max": 8,
+      "warn_min": 6,
+      "warn_max": 9,
+      "reference": "TIL_SRAC: survive pH 5-10, grow best at 6-9. TIL_REVIEW: fingerlings do best at pH 7-8, growth dropped at 6 and 9. TIL_FAO: pH 6.5-7.5 for eggs and fry, high mortality below 4.5 or above 8.5.",
+      "design_note": "Safe 6.5-8.0 sits inside the ranges the three sources recommend. Warning 6.0-9.0 is the 'grow best' range of SRAC. The survivable range (5-10) is wider than the Danger boundary used here.",
+      "reason_warning": "pH is drifting away from the best range, which stresses fish. A high pH also makes ammonia more toxic.",
+      "reason_danger": "pH is outside the range where tilapia grow well.",
+      "suggested_action": "Check the water source and consider a partial water change.",
+      "source_ids": [
+        "TIL_SRAC",
+        "TIL_REVIEW",
+        "TIL_FAO"
+      ]
+    },
+    {
+      "species_id": "tilapia",
+      "parameter_id": "dissolved_oxygen_mg_l",
+      "safe_min": 5,
+      "safe_max": null,
+      "warn_min": 3,
+      "warn_max": null,
+      "reference": "TIL_SRAC: recommended 5.0-7.5 mg/L; below 3.5 mg/L affects growth and feed conversion. TIL_REVIEW: reduce feeding at 3-5 mg/L and stop at 3 mg/L or lower; short exposure to 0.8 mg/L is survivable. TIL_FAO: keep above 4-5 mg/L, never below 2 mg/L (fry).",
+      "design_note": "5 mg/L is the SRAC recommended minimum, and 3 mg/L is the level where growth and feeding suffer. Tilapia can survive much lower levels briefly, but that is not a safe level to stay at. Oxygen comes from a test kit or optional sensor.",
+      "reason_warning": "Oxygen is below the recommended level, so feeding and growth can suffer.",
+      "reason_danger": "Oxygen is low enough that fish stop feeding and can die if it continues.",
+      "suggested_action": "Aerate or add fresh water and stop feeding until it recovers.",
+      "source_ids": [
+        "TIL_SRAC",
+        "TIL_REVIEW",
+        "TIL_FAO"
+      ]
+    },
+    {
+      "species_id": "tilapia",
+      "parameter_id": "ammonia_total_mg_l",
+      "safe_min": null,
+      "safe_max": null,
+      "warn_min": null,
+      "warn_max": null,
+      "reference": "The kit measures total ammonia. Only part of it is toxic NH3, and that share rises with pH and temperature.",
+      "design_note": "Show the entered value, the time it was entered and a note that it is total ammonia. The status is decided by the calculated NH3 entry (ammonia_nh3_mg_l), not by this number.",
+      "reason_warning": "",
+      "reason_danger": "",
+      "suggested_action": "",
+      "source_ids": []
+    },
+    {
+      "species_id": "tilapia",
+      "parameter_id": "ammonia_nh3_mg_l",
+      "safe_min": null,
+      "safe_max": 0.05,
+      "warn_min": null,
+      "warn_max": 0.2,
+      "reference": "TIL_REVIEW: optimal below 0.05 mg/L NH3, appetite loss at about 0.08 mg/L, deaths from prolonged exposure at about 0.2 mg/L. TIL_SRAC: avoid un-ionized ammonia above 1.0 mg/L. TIL_FAO: above 5 mg/L (form not stated) may slow fry growth.",
+      "design_note": "The sources disagree by a factor of 5 to 20 (the review gives 0.05 to 0.2 mg/L; SRAC says avoid above 1.0 mg/L). The cautious values of the review are used until the limits are reviewed. The dashboard calculates NH3 from the test-kit total ammonia, pH and temperature (see ammonia_calculation) and compares that with these limits.",
+      "reason_warning": "Ammonia is above the best level for tilapia and can reduce appetite.",
+      "reason_danger": "Ammonia is at a level where prolonged exposure can kill fish.",
+      "suggested_action": "Change part of the water, feed less and remove leftover feed.",
+      "source_ids": [
+        "TIL_REVIEW",
+        "TIL_SRAC",
+        "TIL_FAO"
+      ]
+    },
+    {
+      "species_id": "tilapia",
+      "parameter_id": "conductivity_us_cm",
+      "safe_min": null,
+      "safe_max": null,
+      "warn_min": null,
+      "warn_max": null,
+      "reference": "No numeric salinity value was found in the sources used. TIL_FAO only says tilapia can be stressed by extreme salinities.",
+      "design_note": "No fixed limits yet. Compare with the pond's own normal value and flag large changes.",
+      "reason_warning": "Conductivity has changed a lot from this pond's normal value.",
+      "reason_danger": "Conductivity has changed sharply, so check the water source.",
+      "suggested_action": "Check for a leak, runoff or a change in the water supply.",
+      "source_ids": [
+        "TIL_FAO"
+      ]
+    },
+    {
+      "species_id": "tilapia",
+      "parameter_id": "tds_ppm",
+      "safe_min": null,
+      "safe_max": null,
+      "warn_min": null,
+      "warn_max": null,
+      "reference": "No fisheries limit applies. TDS comes from conductivity.",
+      "design_note": "Show the value and trend only. Flag large changes from the pond's normal value after enough readings. Not salinity in ppt.",
+      "reason_warning": "TDS has changed a lot from this pond's normal value.",
+      "reason_danger": "TDS has changed sharply, so check the water source.",
+      "suggested_action": "Check for a leak, runoff, evaporation or a change in the water supply.",
+      "source_ids": []
+    },
+    {
+      "species_id": "tilapia",
+      "parameter_id": "turbidity",
+      "safe_min": null,
+      "safe_max": null,
+      "warn_min": null,
+      "warn_max": null,
+      "reference": "TIL_FAO: a Secchi disc visibility of about 30 cm is the target in manured (green-water) ponds. This is a target, not a limit.",
+      "design_note": "The sensor does not measure Secchi depth or NTU unless calibrated. Limits to be set from the pond's own normal value.",
+      "reason_warning": "Water is getting cloudier, which can mean algae or leftover feed.",
+      "reason_danger": "Water is very cloudy, so oxygen may drop, especially at night.",
+      "suggested_action": "Reduce feeding and check for algae.",
+      "source_ids": [
+        "TIL_FAO"
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "id": "FAO_SEED",
+      "species_id": "catfish",
+      "title": "Seed production, Chapter 3: Mass production of fry and fingerlings of the African catfish Clarias gariepinus (FAO)",
+      "url": "https://www.fao.org/4/ac182e/AC182E03.htm",
+      "note": "FAO says the water quality requirements of the African catfish are not fully known. Many values are for fry and come from hatchery experience."
+    },
+    {
+      "id": "FAO_THA",
+      "species_id": "catfish",
+      "title": "Comparison of the effects of trash fish and pelleted diets in Clarias grow-out operations (THA/75/012/WP 15), Srisuwantach, Soungchomphan and Sitasit, 1981",
+      "url": "https://www.fao.org/4/AB934E/AB934E00.htm",
+      "note": "Reports values observed in Clarias ponds in Thailand. It does not give optimal ranges."
+    },
+    {
+      "id": "TIL_REVIEW",
+      "species_id": "tilapia",
+      "title": "Abd El-Hack ME et al. (2022). Effect of environmental factors on growth performance of Nile tilapia (Oreochromis niloticus). Int J Biometeorol 66(11):2183-2194",
+      "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC9640449",
+      "note": "A review that quotes many other studies. Mostly juveniles and fingerlings. It gives no salinity or turbidity numbers."
+    },
+    {
+      "id": "TIL_SRAC",
+      "species_id": "tilapia",
+      "title": "DeLong DP, Losordo TM, Rakocy JE (2009). Tank Culture of Tilapia. SRAC Publication No. 282",
+      "url": "https://www.srac.msstate.edu/pdfs/Fact%20Sheets/282%20Tank%20Culture%20of%20Tilapia.pdf",
+      "note": "Written for tank and recirculating systems, not earthen ponds. Life stage is mostly not stated."
+    },
+    {
+      "id": "TIL_FAO",
+      "species_id": "tilapia",
+      "title": "FAO. Selected Aspects of Warmwater Fish Culture, Chapter 10: Tilapias and Their Culture",
+      "url": "https://www.fao.org/4/T8389E/T8389E11.htm",
+      "note": "An old FAO text (references to 1982). Most values are for hatchery eggs and fry."
+    }
+  ],
+  "ammonia_calculation": {
+    "name": "Un-ionized ammonia (NH3) from total ammonia",
+    "steps": [
+      "T = temperature_c + 273.15",
+      "pKa = 0.09018 + 2729.92 / T",
+      "fraction_nh3 = 1 / (1 + 10 ^ (pKa - pH))",
+      "nh3_mg_l = total_ammonia_mg_l * fraction_nh3"
+    ],
+    "source": "Emerson K, Russo RC, Lund RE, Thurston RV (1975). Aqueous ammonia equilibrium calculations: effect of pH and temperature. J. Fish. Res. Board Can. 32:2379-2383 (freshwater)",
+    "inputs": [
+      "total_ammonia_mg_l (test kit, manual entry)",
+      "ph (latest sensor reading)",
+      "temperature_c (latest sensor reading)"
+    ],
+    "units_note": "Limits are mg/L as NH3-N. Check whether the test kit reports total ammonia as nitrogen (TAN) or as NH3/NH4+. If it is as NH3, multiply by 0.82 (14/17); if as NH4+, multiply by 0.78 (14/18). Check the kit leaflet.",
+    "if_missing": "If pH or temperature is missing or older than 24 hours, or the kit entry is older than 24 hours, the ammonia status is Incomplete. Never show Safe.",
+    "worked_example": "Total ammonia 1.0 mg/L at pH 8.5 and 28 C gives NH3 of about 0.18 mg/L. With safe max 0.05 and warning max 0.2 this is Warning (not Danger). Total 1.5 mg/L at pH 8.5 and 28 C gives about 0.27 mg/L, which is Danger. Total 1.0 mg/L at pH 7.0 and 28 C gives about 0.007 mg/L, which is Safe.",
+    "boundary_rule": "A value equal to the safe max is Safe, and a value equal to the warning max is Warning. Only values above the warning max are Danger."
+  }
+}

@@ -4,21 +4,22 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from app.core.database import engine, Base, SessionLocal
-from app.models import user, pond, monitoring, devices
+from app.models import user, pond, monitoring, devices, species
 from app.api import auth, ponds, devices as devices_api
 from app.api import monitoring as monitoring_api
-from app.services.reference_seed import seed_reference_ranges
+from app.api import species as species_api
+from app.services.species_database import seed_fish_species_database
 from app.core.schema_upgrade import upgrade_sqlite_schema
 
 Base.metadata.create_all(bind=engine)
-upgrade_sqlite_schema(engine)
 
-# Seed Catfish & Tilapia reference ranges on startup
+# Seed the fish species database on startup.
 db = SessionLocal()
 try:
-    seed_reference_ranges(db)
+    seed_fish_species_database(db)
 finally:
     db.close()
+upgrade_sqlite_schema(engine)
 
 app = FastAPI(
     title="Low-Cost Fish Pond Water Quality Monitoring System (LCFPWQMS)",
@@ -41,6 +42,7 @@ app.include_router(auth.router)
 app.include_router(ponds.router)
 app.include_router(devices_api.router)
 app.include_router(monitoring_api.router)
+app.include_router(species_api.router)
 
 @app.get("/health")
 def health():

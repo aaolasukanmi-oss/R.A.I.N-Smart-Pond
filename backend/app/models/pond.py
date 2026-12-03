@@ -18,7 +18,8 @@ class Pond(Base):
     pond_id_code = Column(String, unique=True, index=True, nullable=False)  # e.g., POND-001
     name = Column(String, nullable=False)
     farm_id = Column(Integer, ForeignKey("farms.id"), nullable=False)
-    fish_species = Column(String, nullable=False)  # "Catfish" or "Tilapia"
+    fish_species = Column(String, nullable=False, default="")
+    species_id = Column(String, ForeignKey("fish_species.id"), nullable=True, index=True)
     monitoring_system_id = Column(Integer, ForeignKey("monitoring_systems.id"), nullable=True)
     manager_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     farmer_id = Column(Integer, ForeignKey("users.id"), nullable=True)

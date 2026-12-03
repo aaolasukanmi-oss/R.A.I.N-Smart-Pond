@@ -1,11 +1,12 @@
 import secrets
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
-from typing import List
+from typing import List, Optional
 from app.core.database import get_db
 from app.core.security import get_current_user, require_admin
 from app.models.user import User
 from app.models.pond import Farm, Pond, MonitoringSystem
+from app.models.species import FishSpecies
 from app.schemas.pond import (
     MonitoringSystemCreate,
     MonitoringSystemResponse,
@@ -16,6 +17,28 @@ from app.schemas.pond import (
 from app.services.assessment_engine import evaluate_pond_health
 
 router = APIRouter(prefix="/api/ponds", tags=["Pond & Monitoring System Management"])
+
+
+def _resolve_pond_species(
+    db: Session,
+    species_id: Optional[str],
+    legacy_species_name: Optional[str] = None,
+) -> Optional[FishSpecies]:
+    if species_id:
+        species = db.query(FishSpecies).filter(FishSpecies.id == species_id).first()
+        if species is None:
+            raise HTTPException(status_code=400, detail="Choose a valid fish species.")
+        return species
+
+    if legacy_species_name:
+        species = db.query(FishSpecies).filter(
+            FishSpecies.display_name.ilike(legacy_species_name.strip())
+        ).first()
+        if species is None:
+            raise HTTPException(status_code=400, detail="Choose a valid fish species.")
+        return species
+    return None
+
 
 # --- MONITORING SYSTEM ENDPOINTS (Phase 5) ---
 
@@ -78,8 +101,7 @@ def create_pond(
     pond_id_code = payload.pond_id_code.strip().upper()
     if not pond_id_code or db.query(Pond.id).filter(Pond.pond_id_code == pond_id_code).first() is not None:
         raise HTTPException(status_code=400, detail="A pond with this unique ID already exists.")
-    if payload.fish_species not in {"Catfish", "Tilapia"}:
-        raise HTTPException(status_code=400, detail="Fish species must be Catfish or Tilapia.")
+    species = _resolve_pond_species(db, payload.species_id, payload.fish_species)
 
     if payload.monitoring_system_id:
         system = db.query(MonitoringSystem).filter(
@@ -112,7 +134,8 @@ def create_pond(
         pond_id_code=pond_id_code,
         name=payload.name.strip(),
         farm_id=farm.id,
-        fish_species=payload.fish_species,
+        fish_species=species.display_name if species else "",
+        species_id=species.id if species else None,
         monitoring_system_id=payload.monitoring_system_id,
         manager_id=payload.manager_id,
         farmer_id=payload.farmer_id
@@ -153,8 +176,14 @@ def update_pond_assignments(
         raise HTTPException(status_code=404, detail="Pond not found.")
 
     update_data = payload.model_dump(exclude_unset=True)
-    if "fish_species" in update_data and update_data["fish_species"] not in {"Catfish", "Tilapia"}:
-        raise HTTPException(status_code=400, detail="Fish species must be Catfish or Tilapia.")
+    if "species_id" in update_data or "fish_species" in update_data:
+        species = _resolve_pond_species(
+            db,
+            update_data.get("species_id"),
+            update_data.get("fish_species"),
+        )
+        update_data["species_id"] = species.id if species else None
+        update_data["fish_species"] = species.display_name if species else ""
     if "manager_id" in update_data and update_data["manager_id"] is not None:
         manager = db.query(User).filter(
             User.id == update_data["manager_id"],
@@ -183,7 +212,7 @@ def update_pond_assignments(
 
     db.commit()
     db.refresh(pond)
-    if "fish_species" in update_data:
+    if "species_id" in update_data:
         evaluate_pond_health(pond, db)
         db.refresh(pond)
     return pond
