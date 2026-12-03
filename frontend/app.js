@@ -746,9 +746,6 @@ async function fetchReferences() {
       manual: "Manual test kit",
       calculated: "Calculated NH3"
     }[reference.input_method] || reference.input_method;
-    [
-      reference.species,
-      reference.profile_status || "Unknown",
     const profileStatus = reference.profile_status === "APPROVED" ? "APPROVED" : "DRAFT";
     [
       reference.species,
@@ -758,7 +755,7 @@ async function fetchReferences() {
       safe,
       warning,
       danger,
-      reference.parameter_approval_note || reference.approval_note || "—"
+      reference.parameter_approval_note || reference.approval_note || "—",
       danger
     ].forEach(value => {
       const cell = document.createElement("td");
@@ -906,7 +903,6 @@ function formatReadingTimestamp(timestamp) {
   }).format(date)} (Africa/Lagos)`;
 }
 
-function renderParameterCard(param) {
 function renderParameterCard(param, parameters = []) {
   const card = document.createElement("article");
   card.className = "bg-slate-900 border border-slate-800 rounded-xl p-5";
@@ -960,8 +956,7 @@ function renderParameterCard(param, parameters = []) {
     approvalNote.className = "mt-2 text-xs text-amber-200";
     approvalNote.textContent = param.parameter_approval_note;
     card.appendChild(approvalNote);
-  card.append(heading, value);
-  if (param.status !== "Not assessed") card.appendChild(status);
+  }
   if (param.input_method === "calculated") {
     const totalAmmonia = parameters.find(
       item => item.parameter_name === "Ammonia, total"
@@ -1675,16 +1670,6 @@ function renderFarmSetup() {
       speciesNotice.textContent = `Threshold profile status: ${profileStatus}`;
       card.appendChild(speciesNotice);
     }
-    const speciesNotice = document.createElement("p");
-    const speciesReference = fishReferences.find(
-      reference => reference.species === pond.fish_species
-    );
-    const profileStatus = speciesReference ? speciesReference.profile_status : null;
-    speciesNotice.className = `mt-2 text-xs ${profileStatus === "APPROVED" ? "text-emerald-300" : "text-amber-300"}`;
-    speciesNotice.textContent = profileStatus === "APPROVED"
-      ? "Approved reference profile"
-      : profileStatus ? getSpeciesProfileNotice(profileStatus) : "Reference profile unavailable";
-    card.append(title, speciesLabel, select, speciesNotice);
     pondCards.appendChild(card);
   });
 }
