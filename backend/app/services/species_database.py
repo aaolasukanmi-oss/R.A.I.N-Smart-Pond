@@ -1,4 +1,5 @@
 import json
+import logging
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -11,6 +12,7 @@ from app.models.species import FishSpecies, SpeciesLimit, SpeciesParameter, Spec
 
 
 SPECIES_DATABASE_FILE = Path(__file__).resolve().parents[2] / "data" / "fish_species_database.json"
+logger = logging.getLogger("uvicorn.error")
 
 
 @lru_cache(maxsize=1)
@@ -56,3 +58,8 @@ def seed_fish_species_database(db: Session) -> None:
     )
     _upsert_rows(db, SpeciesSource, payload["sources"], ["id"])
     db.commit()
+    logger.info(
+        "Fish species database loaded: %d species and %d limits",
+        db.query(FishSpecies).count(),
+        db.query(SpeciesLimit).count(),
+    )

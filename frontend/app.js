@@ -732,22 +732,61 @@ function populateSpeciesSelect(select, selectedValue = "") {
   select.value = selectedValue || "";
 }
 
+async function parseSpeciesResponse(response, fallbackMessage) {
+  const responseText = await response.text();
+  let data;
+  try {
+    data = JSON.parse(responseText);
+  } catch {
+    const detail = responseText.trim().slice(0, 300);
+    throw new Error(
+      detail || `${fallbackMessage} (HTTP ${response.status}; response was not JSON).`
+    );
+  }
+  if (!response.ok) {
+    throw new Error(
+      data.detail || data.message || `${fallbackMessage} (HTTP ${response.status}).`
+    );
+  }
+  return data;
+}
+
+function showReferenceLoadError(error, tbodyId = "reference-table-body", columnCount = 6) {
+  const tbody = document.getElementById(tbodyId);
+  const row = document.createElement("tr");
+  const cell = document.createElement("td");
+  cell.colSpan = columnCount;
+  cell.className = "py-3 px-4 text-red-700";
+  cell.textContent = `Unable to load fish reference ranges: ${
+    error.message || "Unknown error"
+  }`;
+  row.appendChild(cell);
+  tbody.replaceChildren(row);
+}
+
 async function fetchSpecies() {
-  const response = await fetch(`${API_BASE}/api/species`);
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.detail || "Unable to load fish species.");
-  fishSpecies = data;
-  populateSpeciesSelect(document.getElementById("new-pond-species"));
+  try {
+    const response = await fetch(`${API_BASE}/api/species`, {
+      headers: { Authorization: `Bearer ${authToken}` }
+    });
+    fishSpecies = await parseSpeciesResponse(response, "Unable to load fish species");
+    populateSpeciesSelect(document.getElementById("new-pond-species"));
+  } catch (error) {
+    showReferenceLoadError(error);
+    throw error;
+  }
 }
 
 async function fetchSpeciesLimits(speciesId) {
   if (!speciesLimitsCache[speciesId]) {
     const response = await fetch(
-      `${API_BASE}/api/species/${encodeURIComponent(speciesId)}/limits`
+      `${API_BASE}/api/species/${encodeURIComponent(speciesId)}/limits`,
+      { headers: { Authorization: `Bearer ${authToken}` } }
     );
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.detail || "Unable to load species limits.");
-    speciesLimitsCache[speciesId] = data;
+    speciesLimitsCache[speciesId] = await parseSpeciesResponse(
+      response,
+      `Unable to load ${speciesId} reference limits`
+    );
   }
   return speciesLimitsCache[speciesId];
 }
@@ -761,9 +800,19 @@ function formatSpeciesRange(minimum, maximum, unit) {
 
 async function fetchReferences() {
   const tbody = document.getElementById("reference-table-body");
-  const catalogs = await Promise.all(
-    fishSpecies.map(species => fetchSpeciesLimits(species.id))
-  );
+  let catalogs;
+  try {
+    catalogs = await Promise.all(
+      fishSpecies.map(species => fetchSpeciesLimits(species.id))
+    );
+  } catch (error) {
+    showReferenceLoadError(error);
+    throw error;
+  }
+  if (catalogs.length === 0) {
+    showReferenceLoadError(new Error("The species API returned no species."));
+    return;
+  }
   const rows = [];
   catalogs.forEach(catalog => {
     catalog.limits.forEach(limit => {
