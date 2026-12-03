@@ -1,203 +1,51 @@
+import re
 from datetime import datetime, timedelta, timezone
 from math import isfinite
-from typing import List, Optional
+from typing import Optional
 
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
 from app.models.devices import Device, DeviceReading
 from app.models.monitoring import (
-    FishReferenceRange,
     HistoricalRecord,
     Notification,
     PondAssessment,
     SensorReading,
 )
-from app.models.pond import Farm, MonitoringSystem, Pond
-from app.services.device_status import DEVICE_ONLINE_WINDOW, pond_device_reading_state
+from app.models.pond import Farm, Pond
+from app.models.species import SpeciesLimit, SpeciesParameter, SpeciesSource
+from app.services.species_database import load_species_database_file
 
 
 TOTAL_AMMONIA_PARAMETER = "Ammonia, total"
-CALCULATED_AMMONIA_PARAMETER = "Ammonia (un-ionized NH3, calculated)"
-AMMONIA_INPUT_MAX_AGE = timedelta(hours=24)
 SENSOR_READING_MAX_AGE = timedelta(minutes=5)
+MANUAL_READING_MAX_AGE = timedelta(hours=24)
+AMMONIA_INPUT_MAX_AGE = timedelta(hours=24)
+READING_NAMES = {
+    "temperature_c": "Temperature",
+    "ph": "pH",
+    "dissolved_oxygen_mg_l": "Dissolved oxygen",
+    "ammonia_total_mg_l": TOTAL_AMMONIA_PARAMETER,
+    "ammonia_nh3_mg_l": "Ammonia (un-ionized NH3, calculated)",
+    "conductivity_us_cm": "Conductivity",
+    "tds_ppm": "TDS (ppm)",
+    "turbidity": "Turbidity",
+}
+
+
+def _utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
 
 
 def _is_recent(timestamp: Optional[datetime], now: datetime, max_age: timedelta) -> bool:
     if timestamp is None:
         return False
-    timestamp = (
-        timestamp.replace(tzinfo=timezone.utc)
-        if timestamp.tzinfo is None
-        else timestamp
-    )
-    age = now - timestamp
+    age = now - _utc(timestamp)
     return timedelta(0) <= age <= max_age
 
 
-def _sensor_device_is_offline(db: Session, pond_id: int, now: datetime) -> bool:
-    paired_devices = (
-        db.query(Device)
-        .filter(Device.pond_id == pond_id, Device.status == "paired")
-        .all()
-    )
-    if paired_devices:
-        return not any(
-            _is_recent(device.last_seen_at, now, SENSOR_READING_MAX_AGE)
-            for device in paired_devices
-        )
-
-    pond = db.query(Pond).filter(Pond.id == pond_id).first()
-    if pond is not None and pond.monitoring_system_id is not None:
-        system = (
-            db.query(MonitoringSystem)
-            .filter(MonitoringSystem.id == pond.monitoring_system_id)
-            .first()
-        )
-        if system is not None:
-            return not _is_recent(system.last_ping, now, SENSOR_READING_MAX_AGE)
-    return False
-
-
-def _format_limit(minimum: Optional[float], maximum: Optional[float], unit: str) -> str:
-    if minimum is None and maximum is None:
-        return "Not set"
-    if minimum is None:
-        return f"≤ {maximum:g} {unit}".strip()
-    if maximum is None:
-        return f"≥ {minimum:g} {unit}".strip()
-    return f"{minimum:g}–{maximum:g} {unit}".strip()
-
-
-def _format_warning_band(reference: FishReferenceRange) -> str:
-    if (
-        reference.warning_min is not None
-        and reference.safe_min is not None
-        and reference.warning_max is None
-    ):
-        return f"{reference.warning_min:g} to < {reference.safe_min:g} {reference.unit}".strip()
-    if (
-        reference.warning_max is not None
-        and reference.safe_max is not None
-        and reference.warning_min is None
-    ):
-        return f"> {reference.safe_max:g} to {reference.warning_max:g} {reference.unit}".strip()
-    return _format_limit(reference.warning_min, reference.warning_max, reference.unit)
-
-
-def parameter_assessment(
-    reference: FishReferenceRange,
-    value: Optional[float],
-    unavailable: bool = False,
-) -> dict:
-    safe_range = _format_limit(reference.safe_min, reference.safe_max, reference.unit)
-    warning_range = _format_warning_band(reference)
-    if reference.warning_min is None and reference.warning_max is None:
-        danger_range = "No limits set"
-    elif reference.warning_min is None:
-        danger_range = f"> {reference.warning_max:g} {reference.unit}".strip()
-    elif reference.warning_max is None:
-        danger_range = f"< {reference.warning_min:g} {reference.unit}".strip()
-    else:
-        danger_range = (
-            f"< {reference.warning_min:g} or > {reference.warning_max:g} {reference.unit}"
-        ).strip()
-
-    if value is None:
-        return {
-            "status": "Incomplete",
-            "safe_range": safe_range if reference.has_thresholds else None,
-            "warning_range": warning_range if reference.has_thresholds else None,
-            "danger_range": danger_range if reference.has_thresholds else None,
-            "range_used": None,
-            "reason": None,
-        }
-    if reference.reference_values_pending:
-        if not reference.has_thresholds:
-            return {
-                "status": "Not assessed",
-                "safe_range": None,
-                "warning_range": None,
-                "danger_range": None,
-                "range_used": None,
-                "reason": None,
-            }
-    if unavailable:
-        return {
-            "status": "Unavailable",
-            "safe_range": safe_range,
-            "warning_range": warning_range,
-            "danger_range": danger_range,
-            "range_used": None,
-            "reason": None,
-        }
-    safe = (
-        (reference.safe_min is None or value >= reference.safe_min)
-        and (reference.safe_max is None or value <= reference.safe_max)
-    )
-    warning = (
-        (reference.warning_min is None or value >= reference.warning_min)
-        and (reference.warning_max is None or value <= reference.warning_max)
-    )
-    if safe:
-        return {
-            "status": "Safe",
-            "safe_range": safe_range,
-            "warning_range": warning_range,
-            "danger_range": danger_range,
-            "range_used": safe_range,
-            "reason": None,
-        }
-    if warning:
-        if reference.safe_min is not None and value < reference.safe_min:
-            low = reference.warning_min
-            high_text = f"< {reference.safe_min:g}"
-            range_used = (
-                f"{low:g} to {high_text} {reference.unit}"
-                if low is not None
-                else f"< {reference.safe_min:g} {reference.unit}"
-            ).strip()
-        elif reference.safe_max is not None and value > reference.safe_max:
-            high = reference.warning_max
-            low_text = f"> {reference.safe_max:g}"
-            range_used = (
-                f"{low_text} to {high:g} {reference.unit}"
-                if high is not None
-                else f"> {reference.safe_max:g} {reference.unit}"
-            ).strip()
-        else:
-            range_used = warning_range
-        return {
-            "status": "Warning",
-            "safe_range": safe_range,
-            "warning_range": warning_range,
-            "danger_range": danger_range,
-            "range_used": range_used,
-            "reason": reference.reason_warning,
-        }
-    return {
-        "status": "Danger",
-        "safe_range": safe_range,
-        "warning_range": warning_range,
-        "danger_range": danger_range,
-        "range_used": danger_range,
-        "reason": reference.reason_danger,
-    }
-
-
-def overall_pond_health_status(statuses: List[str]) -> str:
-    if "Danger" in statuses:
-        return "ENDANGERED"
-    if "Warning" in statuses:
-        return "ALERT"
-    if any(status in statuses for status in ("Incomplete", "Unavailable")):
-        return "DATA UNAVAILABLE"
-    if "Safe" in statuses:
-        return "SAFE"
-    return "DATA UNAVAILABLE"
-
-
-def _latest_reading(db: Session, pond_id: int, parameter_name: str):
+def _latest_readings(db: Session, pond_id: int, parameter_name: str, limit: int = 2):
     legacy = (
         db.query(SensorReading)
         .filter(
@@ -205,7 +53,8 @@ def _latest_reading(db: Session, pond_id: int, parameter_name: str):
             SensorReading.parameter_name == parameter_name,
         )
         .order_by(desc(SensorReading.timestamp))
-        .first()
+        .limit(limit)
+        .all()
     )
     device = (
         db.query(DeviceReading)
@@ -216,107 +65,294 @@ def _latest_reading(db: Session, pond_id: int, parameter_name: str):
             DeviceReading.parameter_name == parameter_name,
         )
         .order_by(desc(DeviceReading.timestamp))
-        .first()
+        .limit(limit)
+        .all()
     )
-    if legacy is None:
-        return device
-    if device is None:
-        return legacy
-    legacy_time = (
-        legacy.timestamp.replace(tzinfo=timezone.utc)
-        if legacy.timestamp.tzinfo is None
-        else legacy.timestamp
-    )
-    device_time = (
-        device.timestamp.replace(tzinfo=timezone.utc)
-        if device.timestamp.tzinfo is None
-        else device.timestamp
-    )
-    return device if device_time > legacy_time else legacy
+    return sorted(
+        legacy + device,
+        key=lambda item: _utc(item.timestamp),
+        reverse=True,
+    )[:limit]
 
 
-def _is_fresh(
-    reading,
-    now: datetime,
-    max_age: timedelta = AMMONIA_INPUT_MAX_AGE,
-) -> bool:
-    if reading is None or reading.timestamp is None:
-        return False
-    return _is_recent(reading.timestamp, now, max_age)
+def _reading_trend(current, previous) -> Optional[str]:
+    if current is None or previous is None:
+        return None
+    if current.value > previous.value:
+        return "Rising"
+    if current.value < previous.value:
+        return "Falling"
+    return "Stable"
 
 
-def latest_parameter_reading(
-    db: Session,
-    pond_id: int,
-    reference: FishReferenceRange,
-    now: Optional[datetime] = None,
+def _format_limit(minimum: Optional[float], maximum: Optional[float], unit: str) -> str:
+    if minimum is None and maximum is None:
+        return "No limits"
+    if minimum is None:
+        return f"≤ {maximum:g} {unit}".strip()
+    if maximum is None:
+        return f"≥ {minimum:g} {unit}".strip()
+    return f"{minimum:g}–{maximum:g} {unit}".strip()
+
+
+def parameter_assessment(
+    limit: SpeciesLimit,
+    value: Optional[float],
+    unit: str,
+    stale: bool = False,
 ) -> dict:
-    if reference.parameter_name != CALCULATED_AMMONIA_PARAMETER:
-        reading = _latest_reading(db, pond_id, reference.parameter_name)
-        value = reading.value if reading else None
-        if (
-            isinstance(reading, DeviceReading)
-            and not _is_fresh(reading, now or datetime.now(timezone.utc), DEVICE_ONLINE_WINDOW)
-        ):
-            value = None
-        current_time = now or datetime.now(timezone.utc)
-        unavailable = False
-        if reference.input_method == "sensor":
-            unavailable = (
-                not _is_recent(
-                    reading.timestamp if reading is not None else None,
-                    current_time,
-                    SENSOR_READING_MAX_AGE,
-                )
-                if reading is not None
-                else _sensor_device_is_offline(db, pond_id, current_time)
-            )
+    safe_range = _format_limit(limit.safe_min, limit.safe_max, unit)
+    warning_range = _format_limit(limit.warn_min, limit.warn_max, unit)
+    if limit.warn_min is None and limit.warn_max is None:
+        danger_range = "No limits"
+    elif limit.warn_min is None:
+        danger_range = f"> {limit.warn_max:g} {unit}".strip()
+    elif limit.warn_max is None:
+        danger_range = f"< {limit.warn_min:g} {unit}".strip()
+    else:
+        danger_range = (
+            f"< {limit.warn_min:g} or > {limit.warn_max:g} {unit}"
+        ).strip()
+
+    if all(bound is None for bound in (
+        limit.safe_min, limit.safe_max, limit.warn_min, limit.warn_max
+    )):
         return {
-            "value": value,
-            "timestamp": reading.timestamp if reading else None,
-            "is_demo": reading.is_demo if reading else False,
-            "source_type": reading.source_type if reading else reference.input_method,
-            "unavailable": unavailable,
+            "status": None,
+            "safe_range": None,
+            "warning_range": None,
+            "danger_range": None,
+            "range_used": None,
+            "reason": None,
+        }
+    if value is None or stale:
+        return {
+            "status": "Incomplete",
+            "safe_range": safe_range,
+            "warning_range": warning_range,
+            "danger_range": danger_range,
+            "range_used": None,
+            "reason": "A current reading is required.",
         }
 
-    current_time = now or datetime.now(timezone.utc)
-    total_ammonia = _latest_reading(db, pond_id, TOTAL_AMMONIA_PARAMETER)
-    ph = _latest_reading(db, pond_id, "pH")
-    temperature = _latest_reading(db, pond_id, "Temperature")
-    inputs = (total_ammonia, ph, temperature)
-    metadata = {
-        "timestamp": total_ammonia.timestamp if total_ammonia else None,
-        "is_demo": any(reading.is_demo for reading in inputs if reading is not None),
-        "source_type": "calculated",
+    in_safe = (
+        (limit.safe_min is None or value >= limit.safe_min)
+        and (limit.safe_max is None or value <= limit.safe_max)
+    )
+    if in_safe:
+        return {
+            "status": "Safe",
+            "safe_range": safe_range,
+            "warning_range": warning_range,
+            "danger_range": danger_range,
+            "range_used": safe_range,
+            "reason": None,
+        }
+
+    in_warning = (
+        (limit.warn_min is None or value >= limit.warn_min)
+        and (limit.warn_max is None or value <= limit.warn_max)
+    )
+    if in_warning:
+        return {
+            "status": "Warning",
+            "safe_range": safe_range,
+            "warning_range": warning_range,
+            "danger_range": danger_range,
+            "range_used": warning_range,
+            "reason": limit.reason_warning,
+        }
+    return {
+        "status": "Danger",
+        "safe_range": safe_range,
+        "warning_range": warning_range,
+        "danger_range": danger_range,
+        "range_used": danger_range,
+        "reason": limit.reason_danger,
     }
 
-    if not all(_is_fresh(reading, current_time) for reading in inputs):
-        return {"value": None, "unavailable": False, **metadata}
 
-    total_value = float(total_ammonia.value)
-    ph_value = float(ph.value)
-    temperature_kelvin = float(temperature.value) + 273.15
-    if (
-        not all(isfinite(value) for value in (total_value, ph_value, temperature_kelvin))
-        or total_value < 0
-        or temperature_kelvin <= 0
-    ):
-        return {"value": None, "unavailable": False, **metadata}
+def overall_pond_health_status(statuses: list[str]) -> str:
+    if "Danger" in statuses:
+        return "ENDANGERED"
+    if "Warning" in statuses:
+        return "ALERT"
+    if "Incomplete" in statuses:
+        return "DATA UNAVAILABLE"
+    if "Safe" in statuses:
+        return "SAFE"
+    return "DATA UNAVAILABLE"
 
-    pka = 0.09018 + 2729.92 / temperature_kelvin
-    exponent = pka - ph_value
+
+def _calculate_ammonia_nh3(total: float, ph: float, temperature_c: float) -> float:
+    steps = load_species_database_file()["ammonia_calculation"]["steps"]
+    temperature_offset = float(re.findall(r"\d+(?:\.\d+)?", steps[0])[0])
+    pka_offset, pka_temperature_factor = (
+        float(value) for value in re.findall(r"\d+(?:\.\d+)?", steps[1])
+    )
+    exponent_base = float(re.findall(r"\d+(?:\.\d+)?", steps[2])[0])
+
+    temperature_kelvin = temperature_c + temperature_offset
+    if temperature_kelvin <= 0:
+        return float("nan")
+    pka = pka_offset + pka_temperature_factor / temperature_kelvin
+    exponent = pka - ph
     if exponent >= 300:
         fraction_nh3 = 0.0
     elif exponent <= -300:
         fraction_nh3 = 1.0
     else:
-        fraction_nh3 = 1 / (1 + 10 ** exponent)
-    value = total_value * fraction_nh3
+        fraction_nh3 = 1 / (1 + exponent_base ** exponent)
+    return total * fraction_nh3
+
+
+def latest_parameter_reading(
+    db: Session,
+    pond_id: int,
+    parameter_id: str,
+    now: Optional[datetime] = None,
+) -> dict:
+    current_time = now or datetime.now(timezone.utc)
+    if parameter_id == "ammonia_nh3_mg_l":
+        total = _latest_readings(db, pond_id, TOTAL_AMMONIA_PARAMETER, limit=1)
+        ph = _latest_readings(db, pond_id, "pH", limit=1)
+        temperature = _latest_readings(db, pond_id, "Temperature", limit=1)
+        inputs = [items[0] if items else None for items in (total, ph, temperature)]
+        if not all(
+            reading is not None
+            and _is_recent(reading.timestamp, current_time, AMMONIA_INPUT_MAX_AGE)
+            for reading in inputs
+        ):
+            return {
+                "value": None,
+                "timestamp": inputs[0].timestamp if inputs[0] else None,
+                "is_demo": any(item.is_demo for item in inputs if item is not None),
+                "source_type": "calculated",
+                "stale": True,
+                "trend": None,
+            }
+
+        total_reading, ph_reading, temperature_reading = inputs
+        values = (
+            float(total_reading.value),
+            float(ph_reading.value),
+            float(temperature_reading.value),
+        )
+        if not all(isfinite(value) for value in values) or values[0] < 0:
+            calculated = None
+        else:
+            calculated = _calculate_ammonia_nh3(values[0], values[1], values[2])
+            if not isfinite(calculated):
+                calculated = None
+        return {
+            "value": calculated,
+            "timestamp": total_reading.timestamp,
+            "is_demo": any(item.is_demo for item in inputs),
+            "source_type": "calculated",
+            "stale": calculated is None,
+            "trend": None,
+        }
+
+    reading_name = READING_NAMES[parameter_id]
+    readings = _latest_readings(db, pond_id, reading_name)
+    reading = readings[0] if readings else None
+    if reading is None:
+        return {
+            "value": None,
+            "timestamp": None,
+            "is_demo": False,
+            "source_type": "sensor",
+            "stale": True,
+            "trend": None,
+        }
+
+    max_age = (
+        MANUAL_READING_MAX_AGE
+        if reading.source_type == "manual"
+        else SENSOR_READING_MAX_AGE
+    )
     return {
-        "value": value if isfinite(value) else None,
-        "unavailable": False,
-        **metadata,
+        "value": reading.value,
+        "timestamp": reading.timestamp,
+        "is_demo": reading.is_demo,
+        "source_type": reading.source_type,
+        "stale": not _is_recent(reading.timestamp, current_time, max_age),
+        "trend": _reading_trend(reading, readings[1] if len(readings) > 1 else None),
     }
+
+
+def pond_parameter_assessments(
+    db: Session,
+    pond_id: int,
+    species_id: Optional[str],
+    now: Optional[datetime] = None,
+) -> list[dict]:
+    if species_id is None:
+        return []
+
+    current_time = now or datetime.now(timezone.utc)
+    rows = (
+        db.query(SpeciesLimit, SpeciesParameter)
+        .join(SpeciesParameter, SpeciesParameter.id == SpeciesLimit.parameter_id)
+        .filter(SpeciesLimit.species_id == species_id)
+        .order_by(SpeciesParameter.id)
+        .all()
+    )
+    results = []
+    for limit, parameter in rows:
+        reading = latest_parameter_reading(db, pond_id, parameter.id, current_time)
+        assessment = parameter_assessment(
+            limit,
+            reading["value"],
+            parameter.unit,
+            stale=reading["stale"],
+        )
+        input_method = reading["source_type"]
+        if reading["timestamp"] is None:
+            input_method = (
+                "calculated" if parameter.input_source == "calculated"
+                else "manual" if "manual" in parameter.input_source.lower()
+                else "sensor"
+            )
+        sources = (
+            db.query(SpeciesSource)
+            .filter(
+                SpeciesSource.species_id == species_id,
+                SpeciesSource.id.in_(limit.source_ids or []),
+            )
+            .order_by(SpeciesSource.id)
+            .all()
+        )
+        results.append({
+            "parameter_id": parameter.id,
+            "parameter_name": parameter.label,
+            "label": parameter.label,
+            "unit": parameter.unit,
+            "input_source": parameter.input_source,
+            "input_method": input_method,
+            "value": reading["value"],
+            "timestamp": reading["timestamp"],
+            "is_demo": reading["is_demo"],
+            "reading_source": input_method,
+            "trend": reading["trend"],
+            "stale": reading["stale"],
+            "status": assessment["status"],
+            "safe_range": assessment["safe_range"],
+            "warning_range": assessment["warning_range"],
+            "danger_range": assessment["danger_range"],
+            "range_used": assessment["range_used"],
+            "reason": assessment["reason"],
+            "reason_warning": limit.reason_warning,
+            "reason_danger": limit.reason_danger,
+            "suggested_action": limit.suggested_action,
+            "reference_text": limit.reference,
+            "design_note": limit.design_note,
+            "sources": [
+                {"id": source.id, "title": source.title, "url": source.url, "note": source.note}
+                for source in sources
+            ],
+        })
+    return results
 
 
 def evaluate_pond_health(
@@ -324,118 +360,54 @@ def evaluate_pond_health(
     db: Session,
     record_repeated_assessment: bool = True,
 ) -> None:
-    has_paired_device, last_device_reading_at = pond_device_reading_state(db, pond.id)
-    if has_paired_device:
-        now = datetime.now(timezone.utc)
-        reading_time = (
-            last_device_reading_at.replace(tzinfo=timezone.utc)
-            if last_device_reading_at is not None and last_device_reading_at.tzinfo is None
-            else last_device_reading_at
-        )
-        reading_age = now - reading_time if reading_time is not None else None
-        if (
-            reading_age is None
-            or reading_age < timedelta(0)
-            or reading_age > DEVICE_ONLINE_WINDOW
-        ):
-            previous_status = pond.health_status
-            pond.health_status = "Unavailable"
-            last_reading_label = (
-                reading_time.isoformat() if reading_time is not None else "none"
-            )
-            if previous_status != "Unavailable":
-                db.add(PondAssessment(
-                    pond_id=pond.id,
-                    status="Unavailable",
-                    problem_description=(
-                        "No paired-device reading was received in the last five minutes. "
-                        f"Last reading: {last_reading_label}."
-                    ),
-                ))
-                db.add(HistoricalRecord(
-                    pond_id=pond.id,
-                    previous_status=previous_status,
-                    new_status="Unavailable",
-                    abnormal_parameters="Paired device has no recent reading",
-                ))
-            db.commit()
-            return
-
-    references = (
-        db.query(FishReferenceRange)
-        .filter(FishReferenceRange.species == pond.fish_species)
-        .all()
-    )
-    threshold_references = [reference for reference in references if reference.has_thresholds]
-    if not threshold_references:
-        previous_status = pond.health_status
-        pond.health_status = "DATA UNAVAILABLE"
-        if previous_status != "DATA UNAVAILABLE":
-            db.add(PondAssessment(
-                pond_id=pond.id,
-                status="DATA UNAVAILABLE",
-                problem_description="Reference values pending or no approved limits are available.",
-            ))
-        db.commit()
-        return
-
-    findings = []
-    statuses = []
-    current_time = datetime.now(timezone.utc)
-    for reference in threshold_references:
-        reading = latest_parameter_reading(db, pond.id, reference, now=current_time)
-        assessment = parameter_assessment(
-            reference,
-            reading["value"],
-            unavailable=reading["unavailable"],
-        )
-        statuses.append(assessment["status"])
-        if assessment["status"] in {"Warning", "Danger"}:
-            findings.append({
-                "status": assessment["status"],
-                "parameter": reference.parameter_name,
-                "value": reading["value"],
-                "unit": reference.unit,
-                "range": assessment["range_used"],
-                "reason": assessment["reason"],
-                "solution": reference.suggested_action,
-                "reading_source": reading["source_type"],
-                "reading_timestamp": reading["timestamp"],
-            })
-
+    parameters = pond_parameter_assessments(db, pond.id, pond.species_id)
+    statuses = [
+        parameter["status"]
+        for parameter in parameters
+        if parameter["status"] is not None
+    ]
     health_status = overall_pond_health_status(statuses)
-
     previous_status = pond.health_status
     if not record_repeated_assessment and previous_status == health_status:
         return
     pond.health_status = health_status
+
+    findings = [
+        parameter
+        for parameter in parameters
+        if parameter["status"] in {"Warning", "Danger"}
+    ]
+    findings.sort(key=lambda item: 0 if item["status"] == "Danger" else 1)
+
     if health_status == "SAFE":
         db.add(PondAssessment(
             pond_id=pond.id,
             status="SAFE",
-            problem_description=f"All required readings for {pond.fish_species} are within the safe ranges.",
+            problem_description="All current required readings are within their safe ranges.",
         ))
         db.commit()
         return
 
-    if findings:
-        findings.sort(key=lambda finding: 0 if finding["status"] == "Danger" else 1)
-        primary = findings[0]
+    primary = findings[0] if findings else None
+    if primary is not None:
         assessment = PondAssessment(
             pond_id=pond.id,
             status=health_status,
-            affected_parameter=primary["parameter"],
+            affected_parameter=primary["parameter_name"],
             measured_value=primary["value"],
-            problem_description=primary["reason"],
+            problem_description=primary["reason"] or "Reading is outside its safe range.",
             possible_effect="Fish may be stressed if this condition persists.",
-            suggested_solution=primary["solution"],
+            suggested_solution=primary["suggested_action"],
         )
     else:
-        primary = None
         assessment = PondAssessment(
             pond_id=pond.id,
             status="DATA UNAVAILABLE",
-            problem_description="Required water-quality readings are missing; status is Incomplete.",
+            problem_description=(
+                "Choose a species and record current readings before assessing this pond."
+                if pond.species_id is None
+                else "Required water-quality readings are missing or old; status is Incomplete."
+            ),
         )
     db.add(assessment)
 
@@ -455,13 +427,13 @@ def evaluate_pond_health(
                 user_id=user_id,
                 pond_id=pond.id,
                 severity=health_status,
-                affected_parameter=primary["parameter"],
+                affected_parameter=primary["parameter_name"],
                 actual_reading=f"{primary['value']} {primary['unit']}".strip(),
-                recommended_range=primary["range"],
-                possible_problem=primary["reason"],
-                proposed_solution=primary["solution"],
+                recommended_range=primary["range_used"] or "Unavailable",
+                possible_problem=primary["reason"] or "",
+                proposed_solution=primary["suggested_action"] or "",
                 reading_source=primary["reading_source"],
-                reading_timestamp=primary["reading_timestamp"],
+                reading_timestamp=primary["timestamp"],
             ))
 
         db.add(HistoricalRecord(
@@ -469,10 +441,10 @@ def evaluate_pond_health(
             previous_status=previous_status,
             new_status=health_status,
             abnormal_parameters=", ".join(
-                f"{finding['parameter']} ({finding['value']} {finding['unit']})"
-                for finding in findings
+                f"{item['parameter_name']} ({item['value']} {item['unit']})"
+                for item in findings
             ),
-            proposed_solutions=primary["solution"],
+            proposed_solutions=primary["suggested_action"],
         ))
 
     db.commit()

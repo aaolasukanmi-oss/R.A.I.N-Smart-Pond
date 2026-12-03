@@ -22,13 +22,15 @@ class MonitoringSystemResponse(BaseModel):
 class PondCreate(BaseModel):
     pond_id_code: str  # e.g., POND-001
     name: str
-    fish_species: str  # "Catfish" or "Tilapia"
+    species_id: Optional[str] = None
+    fish_species: Optional[str] = None
     monitoring_system_id: Optional[int] = None
     manager_id: Optional[int] = None
     farmer_id: Optional[int] = None
 
 class PondUpdate(BaseModel):
     name: Optional[str] = None
+    species_id: Optional[str] = None
     fish_species: Optional[str] = None
     monitoring_system_id: Optional[int] = None
     manager_id: Optional[int] = None
@@ -41,6 +43,7 @@ class PondResponse(BaseModel):
     name: str
     farm_id: int
     fish_species: str
+    species_id: Optional[str]
     monitoring_system_id: Optional[int]
     manager_id: Optional[int]
     farmer_id: Optional[int]

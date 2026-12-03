@@ -12,7 +12,6 @@ from app.models.user import User
 from app.models.pond import Pond, MonitoringSystem, Farm
 from app.models.devices import Device, DeviceReading
 from app.models.monitoring import (
-    FishReferenceRange,
     SensorReading,
     PondAssessment,
     Notification,
@@ -21,11 +20,11 @@ from app.models.monitoring import (
 )
 from app.services.assessment_engine import (
     evaluate_pond_health,
-    latest_parameter_reading,
     overall_pond_health_status,
-    parameter_assessment,
+    pond_parameter_assessments,
 )
-from app.services.device_status import DEVICE_ONLINE_WINDOW, pond_device_reading_state
+from app.models.species import FishSpecies, SpeciesLimit, SpeciesParameter, SpeciesSource
+from app.services.device_status import pond_device_reading_state
 
 router = APIRouter(prefix="/api/monitoring", tags=["Water Quality Monitoring & Assessments"])
 
@@ -230,66 +229,18 @@ def get_pond_latest_status(
         raise HTTPException(status_code=404, detail="Pond not found.")
 
     evaluate_pond_health(pond, db, record_repeated_assessment=False)
-    has_paired_device, last_device_reading_at = pond_device_reading_state(db, pond.id)
-    now = datetime.now(timezone.utc)
-    normalized_device_reading_at = (
-        last_device_reading_at.replace(tzinfo=timezone.utc)
-        if last_device_reading_at is not None and last_device_reading_at.tzinfo is None
-        else last_device_reading_at
+    _, last_device_reading_at = pond_device_reading_state(db, pond.id)
+    species = (
+        db.query(FishSpecies).filter(FishSpecies.id == pond.species_id).first()
+        if pond.species_id
+        else None
     )
-    device_is_quiet = has_paired_device and (
-        normalized_device_reading_at is None
-        or not timedelta(0) <= now - normalized_device_reading_at <= DEVICE_ONLINE_WINDOW
+    parameters_summary = pond_parameter_assessments(
+        db,
+        pond.id,
+        pond.species_id,
+        now=datetime.now(timezone.utc),
     )
-
-    refs = db.query(FishReferenceRange).filter(FishReferenceRange.species == pond.fish_species).all()
-    parameters_summary = []
-    parameter_statuses = []
-    current_time = datetime.now(timezone.utc)
-
-    for ref in refs:
-        latest = latest_parameter_reading(db, pond.id, ref)
-        assessment = parameter_assessment(ref, latest["value"])
-        if device_is_quiet and ref.input_method in {"sensor", "calculated"}:
-            assessment = parameter_assessment(ref, None)
-        latest = latest_parameter_reading(db, pond.id, ref, now=current_time)
-        assessment = parameter_assessment(
-            ref,
-            latest["value"],
-            unavailable=latest["unavailable"],
-        )
-        parameter_statuses.append(assessment["status"])
-
-        parameters_summary.append({
-            "parameter_name": ref.parameter_name,
-            "unit": ref.unit,
-            "input_method": ref.input_method,
-            "has_thresholds": ref.has_thresholds,
-            "calibration_note": None if ref.has_thresholds else (
-                "Reference values pending" if ref.reference_values_pending
-                else "Display only — no status limits set"
-            ),
-            "value": latest["value"],
-            "is_demo": latest["is_demo"],
-            "timestamp": latest["timestamp"],
-            "reading_source": latest["source_type"],
-            "approval_note": ref.approval_note,
-            "parameter_approval_note": ref.parameter_approval_note,
-            "source_type": latest["source_type"],
-            "reference_values_pending": ref.reference_values_pending,
-            "optimal_range": assessment["safe_range"],
-            "status": assessment["status"],
-            "safe_range": assessment["safe_range"],
-            "warning_range": assessment["warning_range"],
-            "danger_range": assessment["danger_range"],
-            "range_used": assessment["range_used"],
-            "reason": assessment["reason"],
-            "suggested_action": ref.suggested_action,
-            "reference_text": ref.reference_text,
-            "design_note": ref.design_note,
-            "sources": ref.sources or [],
-            "profile_status": ref.profile_status,
-        })
 
     latest_assessment = (
         db.query(PondAssessment)
@@ -297,7 +248,11 @@ def get_pond_latest_status(
         .order_by(desc(PondAssessment.assessed_at))
         .first()
     )
-    health_status = overall_pond_health_status(parameter_statuses)
+    health_status = overall_pond_health_status([
+        parameter["status"]
+        for parameter in parameters_summary
+        if parameter["status"] is not None
+    ])
     if latest_assessment is None or latest_assessment.status != health_status:
         current_status_messages = {
             "SAFE": "All current required readings are within their safe ranges.",
@@ -316,11 +271,16 @@ def get_pond_latest_status(
         "pond_id": pond.id,
         "pond_id_code": pond.pond_id_code,
         "pond_name": pond.name,
-        "fish_species": pond.fish_species,
-        "health_status": pond.health_status,
-        "last_device_reading_at": last_device_reading_at,
-        "profile_status": refs[0].profile_status if refs else None,
+        "fish_species": species.display_name if species else None,
+        "species_id": pond.species_id,
+        "species": ({
+            "id": species.id,
+            "display_name": species.display_name,
+            "common_name": species.common_name,
+            "scientific_name": species.scientific_name,
+        } if species else None),
         "health_status": health_status,
+        "last_device_reading_at": last_device_reading_at,
         "assessment": latest_assessment,
         "parameters": parameters_summary
     }
@@ -376,11 +336,7 @@ def get_parameter_history(
     combined = legacy_readings + device_readings.order_by(DeviceReading.timestamp.asc()).all()
     return sorted(combined, key=lambda reading: _timestamp_key(reading.timestamp))
 
-# --- 5. REFERENCE DATABASE, NOTIFICATIONS, HISTORICAL LOGS & GROWTH ---
-
-@router.get("/references")
-def get_fish_references(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    return db.query(FishReferenceRange).all()
+# --- 5. NOTIFICATIONS, HISTORICAL LOGS & GROWTH ---
 
 @router.get("/notifications")
 def get_my_notifications(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
@@ -393,12 +349,30 @@ def get_my_notifications(db: Session = Depends(get_db), current_user: User = Dep
     results = []
     for notification in notifications:
         pond = db.query(Pond).filter(Pond.id == notification.pond_id).first()
-        reference = None
-        if pond is not None:
-            reference = db.query(FishReferenceRange).filter(
-                FishReferenceRange.species == pond.fish_species,
-                FishReferenceRange.parameter_name == notification.affected_parameter,
-            ).first()
+        limit = None
+        parameter = None
+        sources = []
+        if pond is not None and pond.species_id:
+            row = (
+                db.query(SpeciesLimit, SpeciesParameter)
+                .join(SpeciesParameter, SpeciesParameter.id == SpeciesLimit.parameter_id)
+                .filter(
+                    SpeciesLimit.species_id == pond.species_id,
+                    SpeciesParameter.label == notification.affected_parameter,
+                )
+                .first()
+            )
+            if row is not None:
+                limit, parameter = row
+                sources = (
+                    db.query(SpeciesSource)
+                    .filter(
+                        SpeciesSource.species_id == pond.species_id,
+                        SpeciesSource.id.in_(limit.source_ids or []),
+                    )
+                    .order_by(SpeciesSource.id)
+                    .all()
+                )
 
         reading_source = notification.reading_source
         reading_timestamp = notification.reading_timestamp
@@ -428,24 +402,25 @@ def get_my_notifications(db: Session = Depends(get_db), current_user: User = Dep
                 reading = max(candidates, key=lambda item: _timestamp_key(item.timestamp))
                 reading_source = reading.source_type
                 reading_timestamp = reading.timestamp
-        if reading_source is None and reference is not None:
-            reading_source = reference.input_method
+        if reading_source is None and parameter is not None:
+            reading_source = parameter.input_source
 
         result = {
             column.name: getattr(notification, column.name)
             for column in Notification.__table__.columns
         }
         result.update({
-            "unit": reference.unit if reference is not None else None,
-            "reference_text": reference.reference_text if reference is not None else None,
-            "sources": reference.sources if reference is not None else [],
+            "unit": parameter.unit if parameter is not None else None,
+            "reference_text": limit.reference if limit is not None else None,
+            "reason_warning": limit.reason_warning if limit is not None else None,
+            "reason_danger": limit.reason_danger if limit is not None else None,
+            "suggested_action": limit.suggested_action if limit is not None else None,
+            "sources": [
+                {"id": source.id, "title": source.title, "url": source.url, "note": source.note}
+                for source in sources
+            ],
             "reading_source": reading_source,
             "reading_timestamp": reading_timestamp,
-            "approval_note": (
-                reference.parameter_approval_note
-                if reference is not None
-                else None
-            ),
         })
         results.append(result)
     return results
