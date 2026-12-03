@@ -2,7 +2,7 @@ import hashlib
 import hmac
 from fastapi import APIRouter, Depends, HTTPException, Header, Query, status
 from sqlalchemy.orm import Session
-from sqlalchemy import desc
+from sqlalchemy import desc, or_
 from pydantic import BaseModel
 from typing import Optional, Literal
 from datetime import datetime, timedelta, timezone
@@ -327,7 +327,8 @@ def get_parameter_history(
     query = db.query(SensorReading).filter(
         SensorReading.pond_id == pond_id,
         SensorReading.parameter_name == parameter_name,
-        SensorReading.timestamp >= since
+        SensorReading.timestamp >= since,
+        or_(SensorReading.is_demo.is_(False), SensorReading.is_demo.is_(None)),
     )
     if timeframe == "custom" and end_date:
         query = query.filter(SensorReading.timestamp <= end_date)
@@ -341,6 +342,7 @@ def get_parameter_history(
             Device.status == "paired",
             DeviceReading.parameter_name == parameter_name,
             DeviceReading.timestamp >= since,
+            or_(DeviceReading.is_demo.is_(False), DeviceReading.is_demo.is_(None)),
         )
     )
     if timeframe == "custom" and end_date:
@@ -394,6 +396,7 @@ def get_my_notifications(db: Session = Depends(get_db), current_user: User = Dep
                 SensorReading.pond_id == notification.pond_id,
                 SensorReading.parameter_name == notification.affected_parameter,
                 SensorReading.timestamp <= notification.created_at,
+                or_(SensorReading.is_demo.is_(False), SensorReading.is_demo.is_(None)),
             ).order_by(desc(SensorReading.timestamp)).first()
             device_reading = (
                 db.query(DeviceReading)
@@ -403,6 +406,7 @@ def get_my_notifications(db: Session = Depends(get_db), current_user: User = Dep
                     Device.status == "paired",
                     DeviceReading.parameter_name == notification.affected_parameter,
                     DeviceReading.timestamp <= notification.created_at,
+                    or_(DeviceReading.is_demo.is_(False), DeviceReading.is_demo.is_(None)),
                 )
                 .order_by(desc(DeviceReading.timestamp))
                 .first()

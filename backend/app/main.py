@@ -1,7 +1,11 @@
+import logging
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from app.core.database import engine, Base, SessionLocal
 from app.models import user, pond, monitoring, devices, species
@@ -27,6 +31,30 @@ app = FastAPI(
     version="1.0.0"
 )
 
+logger = logging.getLogger(__name__)
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": jsonable_encoder(exc.detail)},
+        headers=exc.headers,
+    )
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    logger.error(
+        "Unhandled request exception",
+        exc_info=(type(exc), exc, exc.__traceback__),
+    )
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error."},
+    )
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -43,6 +71,18 @@ app.include_router(ponds.router)
 app.include_router(devices_api.router)
 app.include_router(monitoring_api.router)
 app.include_router(species_api.router)
+
+
+@app.api_route(
+    "/api/{unmatched_path:path}",
+    methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
+)
+def unmatched_api_route(unmatched_path: str):
+    return JSONResponse(
+        status_code=404,
+        content={"detail": "API route not found."},
+    )
+
 
 @app.get("/health")
 def health():
