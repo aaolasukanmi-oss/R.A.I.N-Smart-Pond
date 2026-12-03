@@ -25,8 +25,21 @@ from app.services.assessment_engine import (
 )
 from app.models.species import FishSpecies, SpeciesLimit, SpeciesParameter, SpeciesSource
 from app.services.device_status import pond_device_reading_state
+from app.services.species_database import species_reference_catalog
 
 router = APIRouter(prefix="/api/monitoring", tags=["Water Quality Monitoring & Assessments"])
+
+
+@router.get("/references")
+def get_species_references(db: Session = Depends(get_db)):
+    species_rows = (
+        db.query(FishSpecies)
+        .filter(FishSpecies.is_active.is_(True))
+        .order_by(FishSpecies.display_name)
+        .all()
+    )
+    return [species_reference_catalog(db, species) for species in species_rows]
+
 
 # --- SCHEMAS ---
 
