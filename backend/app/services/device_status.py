@@ -35,7 +35,7 @@ def latest_device_reading(
     )
     if paired_at is not None:
         query = query.filter(DeviceReading.timestamp >= paired_at)
-    return query.order_by(desc(DeviceReading.timestamp)).scalar()
+    return query.order_by(desc(DeviceReading.timestamp)).limit(1).scalar()
 
 
 def pond_device_reading_state(

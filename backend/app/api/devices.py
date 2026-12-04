@@ -65,6 +65,19 @@ def _user_can_manage_pond(db: Session, user: User, pond: Pond) -> bool:
     return False
 
 
+def _admin_can_manage_device(db: Session, admin: User, device: Device) -> bool:
+    if device.created_by == admin.id:
+        return True
+    if admin.farm_id is None:
+        return False
+    if device.farm_id == admin.farm_id:
+        return True
+    return db.query(User.id).filter(
+        User.id == device.created_by,
+        User.farm_id == admin.farm_id,
+    ).first() is not None
+
+
 def _device_result(device: Device, db: Session) -> dict:
     return {
         "device_id": device.device_id,
@@ -102,6 +115,7 @@ def create_devices(
             device_key_hash=_hash_secret(device_key),
             pairing_code_hash=_hash_secret(_normalize_pairing_code(pairing_code)),
             status="unpaired",
+            farm_id=admin.farm_id,
             created_by=admin.id,
         ))
         created.append({
@@ -123,6 +137,9 @@ def list_devices(
         ownership_filters = [Device.created_by == current_user.id]
         if current_user.farm_id is not None:
             ownership_filters.append(Device.farm_id == current_user.farm_id)
+            ownership_filters.append(Device.created_by.in_(
+                select(User.id).where(User.farm_id == current_user.farm_id)
+            ))
         devices = db.query(Device).filter(
             or_(*ownership_filters)
         ).order_by(Device.created_at.desc()).all()
@@ -150,7 +167,10 @@ def list_devices(
             "pond_name": ponds[device.pond_id].name if device.pond_id in ponds else None,
             "pond_code": ponds[device.pond_id].pond_id_code if device.pond_id in ponds else None,
             "pairing_code_available": device.pairing_code_hash is not None,
-            "can_issue_pairing_code": current_user.role == "admin" and device.created_by == current_user.id,
+            "can_issue_pairing_code": (
+                current_user.role == "admin"
+                and _admin_can_manage_device(db, current_user, device)
+            ),
         }
         for device in devices
     ]
@@ -284,7 +304,7 @@ def issue_pairing_code(
     device = db.query(Device).filter(Device.device_id == device_id.strip().upper()).with_for_update().first()
     if (
         device is None
-        or device.created_by != admin.id
+        or not _admin_can_manage_device(db, admin, device)
         or device.status != "unpaired"
     ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unpaired device not found.")
