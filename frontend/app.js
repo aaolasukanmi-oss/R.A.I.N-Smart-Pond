@@ -10,6 +10,7 @@ let wqChartInstance = null;
 let statusRefreshTimer = null;
 let deviceStatusLookupSequence = 0;
 let cachedPairDeviceStatus = null;
+const visiblePairingCodes = new Map();
 const ESP_MAC_ADDRESS_PATTERN = /^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/;
 const ESP_CHIP_ID_PATTERN = /^[0-9A-Fa-f]{6,8}$/;
 const RAIN_DEVICE_ID_PATTERN = /^RAIN-[0-9A-Fa-f]{6}$/;
@@ -659,6 +660,7 @@ async function fetchDevices() {
   data.forEach(device => {
     const card = document.createElement("article");
     card.className = "rounded-lg border border-slate-800 bg-slate-950 p-3";
+    card.dataset.deviceId = device.device_id;
 
     const heading = document.createElement("div");
     heading.className = "flex flex-wrap items-center justify-between gap-2";
@@ -700,6 +702,10 @@ async function fetchDevices() {
       lastSeen.textContent = "Last seen: Never";
     }
     card.append(details, lastSeen);
+    const visiblePairingCode = visiblePairingCodes.get(device.device_id);
+    if (visiblePairingCode) {
+      appendPairingCodeToDeviceCard(card, visiblePairingCode);
+    }
 
     if (device.pairing_status === "paired") {
       const removeButton = document.createElement("button");
@@ -1361,6 +1367,17 @@ function showDeviceFeedback(message, isError) {
   feedback.className = `text-sm ${isError ? "text-red-400" : "text-emerald-300"}`;
 }
 
+function appendPairingCodeToDeviceCard(card, pairingCode) {
+  let codeLine = card.querySelector("[data-pairing-code-display]");
+  if (!codeLine) {
+    codeLine = document.createElement("p");
+    codeLine.dataset.pairingCodeDisplay = "true";
+    codeLine.className = "mt-2 break-all rounded bg-amber-500/10 p-2 text-xs text-amber-200";
+    card.appendChild(codeLine);
+  }
+  codeLine.textContent = `New pairing code: ${pairingCode}`;
+}
+
 async function lookupPairDeviceStatus(signal) {
   const deviceId = document.getElementById("pair-device-id").value.trim().toUpperCase();
   const note = document.getElementById("pair-device-status");
@@ -1487,6 +1504,8 @@ async function handleCreateDevices(event) {
 }
 
 function hideDeviceCredentials() {
+  visiblePairingCodes.clear();
+  document.querySelectorAll("[data-pairing-code-display]").forEach(element => element.remove());
   document.getElementById("device-credentials-output").textContent = "";
   document.getElementById("device-credentials").classList.add("hidden");
 }
@@ -1500,11 +1519,14 @@ async function handleIssuePairingCode(deviceId) {
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || "Unable to issue a pairing code.");
+    visiblePairingCodes.set(data.device_id, data.pairing_code);
     document.getElementById("device-credentials-output").textContent =
       `Device ID: ${data.device_id}\nPairing code: ${data.pairing_code}`;
     document.getElementById("device-credentials").classList.remove("hidden");
+    const deviceCard = Array.from(document.querySelectorAll("#devices-list article"))
+      .find(card => card.dataset.deviceId === data.device_id);
+    if (deviceCard) appendPairingCodeToDeviceCard(deviceCard, data.pairing_code);
     showDeviceFeedback(`New pairing code issued for ${data.device_id}.`, false);
-    await fetchDevices();
   } catch (error) {
     showDeviceFeedback(error.message || "Unable to issue a pairing code.", true);
   }

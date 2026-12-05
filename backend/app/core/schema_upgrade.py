@@ -17,6 +17,9 @@ SCHEMA_ADDITIONS = {
         "reading_source": "VARCHAR",
         "reading_timestamp": "TIMESTAMP WITH TIME ZONE",
     },
+    "device_readings": {
+        "is_demo": "BOOLEAN NOT NULL DEFAULT FALSE",
+    },
 }
 
 
