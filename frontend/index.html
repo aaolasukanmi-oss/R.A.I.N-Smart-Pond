@@ -833,6 +833,9 @@
   <button onclick="showSection('staff-manage')" data-nav="staff-manage" id="nav-admin-staff" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium text-slate-400 hover:bg-slate-800 hover:text-white">
   Staff Accounts (Mgr/Farmer)
   </button>
+  <button onclick="showSection('security-events')" data-nav="security-events" id="nav-admin-security" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium text-slate-400 hover:bg-slate-800 hover:text-white" style="display: none">
+  Device Security Events
+  </button>
   <button onclick="showSection('references')" data-nav="references" class="nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium text-slate-400 hover:bg-slate-800 hover:text-white">
   Fish Reference Database
   </button>
@@ -1350,6 +1353,14 @@
   <p class="text-sm text-slate-400">Automatic alerts generated when ponds enter ALERT or ENDANGERED conditions</p>
   </div>
   <div id="notifications-list" class="notifications-list space-y-3"></div>
+  </section>
+
+  <section id="sec-security-events" class="hidden space-y-6">
+  <div class="notifications-page-header">
+  <h2 class="text-2xl font-bold text-white">Device Security Events</h2>
+  <p class="text-sm text-slate-400">Recent unknown device IDs, invalid device keys, and temporary ingest blocks.</p>
+  </div>
+  <div id="security-events-list" class="notifications-list space-y-3"></div>
   </section>
 
   </main>

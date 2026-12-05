@@ -84,7 +84,11 @@ class RateLimitTests(unittest.TestCase):
             self.assertEqual(self._login_status("same-user", "192.0.2.10"), 429)
 
     def test_ingest_limits_requests_per_device(self):
-        with patch("app.api.monitoring.rate_limiter", InMemoryRateLimiter()):
+        with (
+            patch("app.api.monitoring.rate_limiter", InMemoryRateLimiter()),
+            patch("app.api.monitoring.is_ingest_ip_blocked", return_value=False),
+            patch("app.api.monitoring.record_suspicious_attempt", return_value=False),
+        ):
             for attempt in range(30):
                 self.assertEqual(
                     self._ingest_status("RAIN-DEVICE-1", f"192.0.2.{attempt + 1}"),
@@ -93,7 +97,11 @@ class RateLimitTests(unittest.TestCase):
             self.assertEqual(self._ingest_status("RAIN-DEVICE-1", "198.51.100.1"), 429)
 
     def test_ingest_limits_requests_per_ip(self):
-        with patch("app.api.monitoring.rate_limiter", InMemoryRateLimiter()):
+        with (
+            patch("app.api.monitoring.rate_limiter", InMemoryRateLimiter()),
+            patch("app.api.monitoring.is_ingest_ip_blocked", return_value=False),
+            patch("app.api.monitoring.record_suspicious_attempt", return_value=False),
+        ):
             for attempt in range(30):
                 self.assertEqual(
                     self._ingest_status(f"RAIN-DEVICE-{attempt}", "192.0.2.1"),

@@ -19,12 +19,22 @@ from app.api.devices import (
     pair_device,
     router,
 )
-from app.api.monitoring import HardwarePayload, get_pond_latest_status, ingest_sensor_data
+from app.api.monitoring import (
+    HardwarePayload,
+    get_my_notifications,
+    get_pond_latest_status,
+    get_security_events,
+    ingest_sensor_data,
+    router as monitoring_router,
+)
 from app.core.database import Base
+from app.core.security import require_admin
 from app.core.schema_upgrade import upgrade_sqlite_schema
 from app.models.devices import Device, DeviceReading
 from app.models.pond import Farm, MonitoringSystem, Pond
+from app.models.security_event import SecurityEvent
 from app.models.user import User
+from app.services.device_security import is_ingest_ip_blocked, record_suspicious_attempt
 
 
 class DeviceRoutesRegressionTests(unittest.TestCase):
@@ -170,6 +180,121 @@ class DeviceRoutesRegressionTests(unittest.TestCase):
                     )
                 self.assertEqual(error.exception.status_code, 401)
                 self.assertEqual(error.exception.detail, "Invalid device credentials.")
+            events = db.query(SecurityEvent).filter(
+                SecurityEvent.event_type == "invalid_device_key"
+            ).all()
+            self.assertEqual(len(events), 2)
+            self.assertTrue(all("key" not in event.details.lower() for event in events))
+
+    def test_ip_block_expires_after_15_minutes(self):
+        source_ip = "198.51.100.40"
+        started_at = datetime.now(timezone.utc)
+        with Session(self.engine) as db:
+            for attempt in range(5):
+                record_suspicious_attempt(
+                    db,
+                    "unprovisioned_device",
+                    "UNPROVISIONED-TIMED",
+                    source_ip,
+                    "Unprovisioned device ID was used.",
+                    now=started_at + timedelta(seconds=attempt),
+                )
+            blocked_at = db.query(SecurityEvent).filter(
+                SecurityEvent.event_type == "ip_blocked"
+            ).one().time
+            self.assertTrue(is_ingest_ip_blocked(
+                db,
+                source_ip,
+                blocked_at + timedelta(minutes=15) - timedelta(microseconds=1),
+            ))
+            self.assertFalse(is_ingest_ip_blocked(
+                db,
+                source_ip,
+                blocked_at + timedelta(minutes=15),
+            ))
+
+    def test_unknown_device_attempts_are_logged_alerted_and_blocked_by_ip(self):
+        source_ip = "198.51.100.20"
+        with Session(self.engine) as db:
+            for attempt in range(5):
+                with self.assertRaises(HTTPException) as error:
+                    ingest_sensor_data(
+                        HardwarePayload(system_id_code="UNPROVISIONED-1"),
+                        SimpleNamespace(client=SimpleNamespace(host=source_ip)),
+                        db,
+                    )
+                expected_status = 429 if attempt == 4 else 404
+                self.assertEqual(error.exception.status_code, expected_status)
+
+            attempts = db.query(SecurityEvent).filter(
+                SecurityEvent.event_type == "unprovisioned_device"
+            ).all()
+            blocks = db.query(SecurityEvent).filter(
+                SecurityEvent.event_type == "ip_blocked"
+            ).all()
+            self.assertEqual(len(attempts), 5)
+            self.assertEqual(len(blocks), 1)
+
+            with self.assertRaises(HTTPException) as error:
+                ingest_sensor_data(
+                    HardwarePayload(system_id_code="RAIN-975C92"),
+                    SimpleNamespace(client=SimpleNamespace(host=source_ip)),
+                    db,
+                    device_key="any",
+                )
+            self.assertEqual(error.exception.status_code, 429)
+
+            admin = db.get(User, self.admin_id)
+            notifications = get_my_notifications(db, admin)
+            security_alerts = [
+                item for item in notifications
+                if item["affected_parameter"] == "Suspicious device activity"
+            ]
+            self.assertEqual(len(security_alerts), 1)
+            self.assertEqual(security_alerts[0]["severity"], "HIGH")
+            self.assertIsNone(security_alerts[0]["pond_id"])
+
+            events = get_security_events(100, db, admin)
+            self.assertEqual(len(events), 6)
+            self.assertEqual(events[0]["event_type"], "ip_blocked")
+
+    def test_device_id_threshold_blocks_the_fifth_distinct_source_ip(self):
+        with Session(self.engine) as db:
+            for attempt in range(5):
+                with self.assertRaises(HTTPException) as error:
+                    ingest_sensor_data(
+                        HardwarePayload(system_id_code="UNPROVISIONED-SHARED"),
+                        SimpleNamespace(client=SimpleNamespace(
+                            host=f"198.51.100.{30 + attempt}"
+                        )),
+                        db,
+                    )
+                self.assertEqual(
+                    error.exception.status_code,
+                    429 if attempt == 4 else 404,
+                )
+
+            blocked_event = db.query(SecurityEvent).filter(
+                SecurityEvent.event_type == "ip_blocked"
+            ).one()
+            self.assertEqual(blocked_event.source_ip, "198.51.100.34")
+            self.assertEqual(
+                blocked_event.device_id_attempted,
+                "UNPROVISIONED-SHARED",
+            )
+
+    def test_security_events_route_is_admin_only(self):
+        route = next(
+            route for route in monitoring_router.routes
+            if route.path == "/api/monitoring/security-events"
+        )
+        self.assertTrue(any(
+            dependency.call is require_admin
+            for dependency in route.dependant.dependencies
+        ))
+        with self.assertRaises(HTTPException) as error:
+            require_admin(SimpleNamespace(role="farmer"))
+        self.assertEqual(error.exception.status_code, 403)
 
     def test_device_key_is_stored_as_a_hash(self):
         admin = SimpleNamespace(id=self.admin_id, farm_id=self.farm_id)

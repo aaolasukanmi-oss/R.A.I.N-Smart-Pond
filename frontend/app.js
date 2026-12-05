@@ -358,6 +358,7 @@ async function loadCurrentUser() {
   const isAdmin = currentUser.role === "admin";
   document.getElementById("nav-admin-ponds").style.display = "block";
   document.getElementById("nav-admin-staff").style.display = isAdmin ? "block" : "none";
+  document.getElementById("nav-admin-security").style.display = isAdmin ? "block" : "none";
   document.getElementById("admin-device-panel").classList.toggle("hidden", !isAdmin);
   document.getElementById("admin-existing-management").classList.toggle("hidden", !isAdmin);
 
@@ -387,7 +388,8 @@ function logout() {
 
 // ==================== NAVIGATION ====================
 function showSection(sectionKey) {
-  const sections = ["overview", "monitoring", "manual-entry", "ponds-manage", "staff-manage", "references", "notifications"];
+  if (sectionKey === "security-events" && (!currentUser || currentUser.role !== "admin")) return;
+  const sections = ["overview", "monitoring", "manual-entry", "ponds-manage", "staff-manage", "references", "notifications", "security-events"];
   sections.forEach(sec => {
     document.getElementById(`sec-${sec}`).classList.add("hidden"); }); document.getElementById(`sec-${sectionKey}`).classList.remove("hidden");
 
@@ -413,6 +415,7 @@ async function refreshAllData() {
     await fetchReferences();
     await fetchNotifications();
     if (currentUser.role === "admin") {
+      await fetchSecurityEvents();
       await fetchAdminSystemsAndStaff();
     }
   } catch (err) {
@@ -889,7 +892,7 @@ async function fetchNotifications() {
   const activityTime = document.getElementById("overview-recent-activity-time");
   if (recentActivity) {
     const pond = userPonds.find(item => item.id === recentActivity.pond_id);
-    const pondLabel = pond ? pond.pond_id_code : "Pond";
+    const pondLabel = recentActivity.pond_id === null ? "System" : (pond ? pond.pond_id_code : "Pond");
     activityTitle.textContent = `${recentActivity.severity}: ${pondLabel} · ${recentActivity.affected_parameter}`;
     const timestamp = Date.parse(recentActivity.created_at || "");
     activityTime.textContent = Number.isFinite(timestamp)
@@ -958,6 +961,48 @@ async function fetchNotifications() {
     emptyMessage.textContent = "No notifications.";
     list.appendChild(emptyMessage);
   }
+}
+
+async function fetchSecurityEvents() {
+  const res = await fetch(`${API_BASE}/api/monitoring/security-events`, {
+    headers: { Authorization: `Bearer ${authToken}` }
+  });
+  const data = await readJsonResponse(res);
+  if (!res.ok) throw new Error(data.detail || "Unable to load device security events.");
+
+  const list = document.getElementById("security-events-list");
+  const cards = data.map(event => {
+    const card = document.createElement("article");
+    card.className = "notification-card p-4 rounded-lg border border-slate-800 bg-slate-900";
+    card.dataset.severity = event.event_type === "ip_blocked" ? "HIGH" : "ALERT";
+    const title = document.createElement("h3");
+    title.className = "notification-card-title font-semibold text-white";
+    title.textContent = event.event_type.replace(/_/g, " ");
+    const details = document.createElement("div");
+    details.className = "mt-2 space-y-1 text-sm text-slate-300";
+    [
+      ["Time", event.time ? new Date(event.time).toLocaleString() : "Unavailable"],
+      ["Device ID attempted", event.device_id_attempted || "Unknown"],
+      ["Source IP", event.source_ip || "Unknown"],
+      ["Details", event.details || "No details"]
+    ].forEach(([label, value]) => {
+      const line = document.createElement("p");
+      const labelElement = document.createElement("strong");
+      labelElement.className = "text-slate-100";
+      labelElement.textContent = `${label}: `;
+      line.append(labelElement, document.createTextNode(value));
+      details.appendChild(line);
+    });
+    card.append(title, details);
+    return card;
+  });
+  if (cards.length === 0) {
+    const emptyMessage = document.createElement("p");
+    emptyMessage.className = "text-slate-400";
+    emptyMessage.textContent = "No device security events.";
+    cards.push(emptyMessage);
+  }
+  list.replaceChildren(...cards);
 }
 
 function renderStatusBadge(status) {

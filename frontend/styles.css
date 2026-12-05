@@ -1583,6 +1583,10 @@
   border-left-color: #bf454b !important;
 }
 
+#dashboard-screen .notification-card[data-severity="HIGH"] {
+  border-left-color: #bf454b !important;
+}
+
 #dashboard-screen .notification-card-title {
   color: var(--pond-primary) !important;
   font-size: 0.96rem;

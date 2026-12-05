@@ -129,13 +129,24 @@ the dashboard's device-ID entry validation is stricter.
 `POST /api/auth/login` returns `429 Too Many Requests` after five failed
 attempts in 15 minutes for either the client IP or normalized username. Sensor
 ingestion is limited to 30 requests per rolling minute for either the device ID
-or client IP. Login and sensor-ingestion limits are held in process memory and
-reset on restart; separate application processes keep separate counters.
+or client IP. Those request-count limits are held in process memory and reset on
+restart; separate application processes keep separate counters.
+
+Unknown device IDs and invalid or revoked device keys are recorded in the
+database as security events. Five or more such events associated with the same
+IP address or device ID in 10 minutes create a high-severity alert in the
+administrator's Alerts & Notifications list and temporarily block the source IP
+from sensor ingestion for 15 minutes. Active IP blocks and event history are
+database-backed. Administrators can review recent events in the Device Security
+Events dashboard section; the corresponding endpoint is
+`GET /api/monitoring/security-events`.
 
 For a provisioned device, a missing or incorrect `X-Device-Key`, or a revoked
-device, returns `401` with a generic credentials message. Unknown IDs, including
-IDs registered only as legacy monitoring systems, return `404 Device not
-found.` The endpoint returns `200` for a successfully recorded packet,
+device returns `401` with a generic credentials message unless the request
+reaches the suspicious-activity threshold, in which case it returns `429`.
+Unknown IDs, including IDs registered only as legacy monitoring systems,
+normally return `404 Device not found.`; requests from a temporarily blocked IP
+return `429`. The endpoint returns `200` for a successfully recorded packet,
 including a packet with no sensor values.
 
 ## Example request

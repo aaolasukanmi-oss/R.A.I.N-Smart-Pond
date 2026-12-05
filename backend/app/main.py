@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from app.core.database import engine, Base, SessionLocal
-from app.models import user, pond, monitoring, devices, species
+from app.models import user, pond, monitoring, devices, species, security_event
 from app.api import auth, ponds, devices as devices_api
 from app.api import monitoring as monitoring_api
 from app.api import species as species_api

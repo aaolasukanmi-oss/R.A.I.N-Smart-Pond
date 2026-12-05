@@ -8,7 +8,7 @@ from typing import Optional, Literal
 from datetime import datetime, timedelta, timezone
 from app.core.database import get_db
 from app.core.rate_limit import rate_limiter
-from app.core.security import get_current_user
+from app.core.security import get_current_user, require_admin
 from app.models.user import User
 from app.models.pond import Pond, Farm
 from app.models.devices import Device, DeviceReading
@@ -25,7 +25,9 @@ from app.services.assessment_engine import (
     pond_parameter_assessments,
 )
 from app.models.species import FishSpecies, SpeciesLimit, SpeciesParameter, SpeciesSource
+from app.models.security_event import SecurityEvent
 from app.services.device_status import pond_device_reading_state
+from app.services.device_security import is_ingest_ip_blocked, record_suspicious_attempt
 from app.services.species_database import species_reference_catalog
 
 router = APIRouter(prefix="/api/monitoring", tags=["Water Quality Monitoring & Assessments"])
@@ -107,6 +109,12 @@ def ingest_sensor_data(
 ):
     system_id_code = payload.system_id_code.strip().upper()
     client_ip = request.client.host if request.client else "unknown"
+    if is_ingest_ip_blocked(db, client_ip):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Ingest temporarily blocked. Try again later.",
+        )
+
     device_id_hash = hashlib.sha256(system_id_code.encode("utf-8")).hexdigest()
     rate_limiter.check(
         (
@@ -121,6 +129,18 @@ def ingest_sensor_data(
         Device.device_id == system_id_code
     ).first()
     if device is None:
+        blocked = record_suspicious_attempt(
+            db,
+            "unprovisioned_device",
+            system_id_code,
+            client_ip,
+            "Unprovisioned device ID was used.",
+        )
+        if blocked:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Ingest temporarily blocked. Try again later.",
+            )
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Device not found.",
@@ -131,6 +151,18 @@ def ingest_sensor_data(
         device.status == "revoked"
         or not hmac.compare_digest(supplied_hash, device.device_key_hash)
     ):
+        blocked = record_suspicious_attempt(
+            db,
+            "invalid_device_key",
+            system_id_code,
+            client_ip,
+            "Invalid or revoked device credentials were used.",
+        )
+        if blocked:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Ingest temporarily blocked. Try again later.",
+            )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid device credentials.",
@@ -429,7 +461,74 @@ def get_my_notifications(db: Session = Depends(get_db), current_user: User = Dep
             "reading_timestamp": reading_timestamp,
         })
         results.append(result)
+    if current_user.role == "admin":
+        security_alerts = (
+            db.query(SecurityEvent)
+            .filter(SecurityEvent.event_type == "ip_blocked")
+            .order_by(desc(SecurityEvent.time))
+            .limit(100)
+            .all()
+        )
+        for event in security_alerts:
+            results.append({
+                "id": -event.id,
+                "user_id": current_user.id,
+                "pond_id": None,
+                "severity": "HIGH",
+                "affected_parameter": "Suspicious device activity",
+                "actual_reading": "5 or more suspicious requests",
+                "recommended_range": "Fewer than 5 events within 10 minutes",
+                "possible_problem": (
+                    f"{event.details} Source IP: {event.source_ip or 'unknown'}; "
+                    f"device ID: {event.device_id_attempted or 'unknown'}."
+                ),
+                "proposed_solution": (
+                    "Review the attempted device ID and source IP. "
+                    "The source IP is blocked for 15 minutes."
+                ),
+                "reading_source": "Security monitoring",
+                "reading_timestamp": event.time,
+                "is_read": False,
+                "created_at": event.time,
+                "unit": None,
+                "reference_text": None,
+                "reason_warning": None,
+                "reason_danger": None,
+                "suggested_action": None,
+                "sources": [],
+                "source_ip": event.source_ip,
+                "device_id_attempted": event.device_id_attempted,
+            })
+        results.sort(
+            key=lambda result: _timestamp_key(result["created_at"]),
+            reverse=True,
+        )
     return results
+
+
+@router.get("/security-events")
+def get_security_events(
+    limit: int = Query(default=100, ge=1, le=500),
+    db: Session = Depends(get_db),
+    current_admin: User = Depends(require_admin),
+):
+    events = (
+        db.query(SecurityEvent)
+        .order_by(desc(SecurityEvent.time))
+        .limit(limit)
+        .all()
+    )
+    return [
+        {
+            "id": event.id,
+            "time": event.time,
+            "event_type": event.event_type,
+            "device_id_attempted": event.device_id_attempted,
+            "source_ip": event.source_ip,
+            "details": event.details,
+        }
+        for event in events
+    ]
 
 @router.get("/historical-records/{pond_id}")
 def get_pond_historical_records(pond_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
