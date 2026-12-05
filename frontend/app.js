@@ -380,6 +380,8 @@ async function loadCurrentUser() {
 
 function logout() {
   hideDeviceCredentials();
+  document.getElementById("dashboard-screen").classList.remove("sidebar-open");
+  document.getElementById("sidebar-menu-toggle").setAttribute("aria-expanded", "false");
   localStorage.removeItem("lcfpwqms_token");
   authToken = null;
   currentUser = null;
@@ -388,6 +390,18 @@ function logout() {
 }
 
 // ==================== NAVIGATION ====================
+function toggleSidebarMenu() {
+  const dashboard = document.getElementById("dashboard-screen");
+  const button = document.getElementById("sidebar-menu-toggle");
+  const isOpen = dashboard.classList.toggle("sidebar-open");
+  button.setAttribute("aria-expanded", String(isOpen));
+  button.setAttribute(
+    "aria-label",
+    isOpen ? "Close navigation menu" : "Open navigation menu"
+  );
+  button.querySelector("span").textContent = isOpen ? "Close" : "Menu";
+}
+
 function showSection(sectionKey) {
   if (sectionKey === "security-events" && (!currentUser || currentUser.role !== "admin")) return;
   const sections = ["overview", "monitoring", "manual-entry", "ponds-manage", "staff-manage", "references", "notifications", "security-events"];
@@ -401,6 +415,14 @@ function showSection(sectionKey) {
       btn.className = "nav-btn w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium text-slate-400 hover:bg-slate-800 hover:text-white flex items-center justify-between";
     }
   });
+  if (window.matchMedia("(max-width: 767px)").matches) {
+    const dashboard = document.getElementById("dashboard-screen");
+    const button = document.getElementById("sidebar-menu-toggle");
+    dashboard.classList.remove("sidebar-open");
+    button.setAttribute("aria-expanded", "false");
+    button.setAttribute("aria-label", "Open navigation menu");
+    button.querySelector("span").textContent = "Menu";
+  }
 }
 
 // ==================== DATA FETCHING & RENDERING ====================

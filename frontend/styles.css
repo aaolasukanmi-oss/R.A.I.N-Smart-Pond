@@ -2160,6 +2160,180 @@
   border-color: rgba(251, 113, 133, 0.35) !important;
 }
 
+#sidebar-menu-toggle {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  html,
+  body {
+    max-width: 100%;
+    overflow-x: hidden;
+  }
+
+  #auth-screen.auth-screen {
+    padding-inline: 16px;
+  }
+
+  #auth-screen .landing-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #auth-screen .landing-features {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #auth-screen .landing-features div {
+    padding-block: 4px;
+  }
+
+  #auth-screen .login-column,
+  #auth-screen .auth-card {
+    min-width: 0;
+    width: 100%;
+  }
+
+  #dashboard-screen {
+    min-width: 0;
+    width: 100%;
+    flex-direction: column;
+  }
+
+  #dashboard-screen > aside {
+    width: 100%;
+    flex: 0 0 auto;
+  }
+
+  #dashboard-screen > aside > div:first-child {
+    min-width: 0;
+  }
+
+  #dashboard-screen > aside .p-6 {
+    padding: 12px 16px;
+  }
+
+  #sidebar-menu-toggle {
+    display: inline-flex;
+    min-height: 44px;
+  }
+
+  #dashboard-screen:not(.sidebar-open) > aside #sidebar-nav,
+  #dashboard-screen:not(.sidebar-open) > aside > div:last-child {
+    display: none;
+  }
+
+  #dashboard-screen.sidebar-open > aside #sidebar-nav {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    padding: 8px 16px 14px;
+  }
+
+  #dashboard-screen.sidebar-open > aside > div:last-child {
+    display: block;
+    padding: 8px 16px 14px;
+  }
+
+  #dashboard-screen > aside #sidebar-nav .nav-btn {
+    min-height: 44px;
+    padding-block: 10px;
+  }
+
+  #dashboard-screen main {
+    width: 100%;
+    min-width: 0;
+    padding: 20px 14px;
+    overflow-x: hidden;
+  }
+
+  #dashboard-screen main > section,
+  #dashboard-screen main > div {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  #dashboard-screen main .grid-cols-2,
+  #dashboard-screen .overview-pond-panel,
+  #dashboard-screen .overview-context-strip,
+  #dashboard-screen .overview-kpi-strip,
+  #dashboard-screen #farm-setup-ponds,
+  #dashboard-screen .device-management-grid,
+  #dashboard-screen .pond-admin-grid,
+  #dashboard-screen .staff-management-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  #dashboard-screen .overview-context-strip article + article,
+  #dashboard-screen .overview-kpi + .overview-kpi {
+    border-left: 0;
+    border-top: 1px solid var(--pond-line);
+  }
+
+  #dashboard-screen .overview-pond-panel {
+    gap: 14px;
+  }
+
+  #dashboard-screen .overview-pond-scene {
+    min-width: 0;
+    min-height: 220px;
+  }
+
+  #dashboard-screen #sec-monitoring > div:first-child,
+  #dashboard-screen #sec-ponds-manage > .pond-management-header,
+  #dashboard-screen #sec-staff-manage > .staff-management-header,
+  #dashboard-screen #sec-references > .reference-page-header {
+    min-width: 0;
+  }
+
+  #dashboard-screen #sec-monitoring > div:first-child > div:last-child {
+    width: 100%;
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  #dashboard-screen #monitor-pond-select {
+    width: 100%;
+  }
+
+  #dashboard-screen .reference-table-scroll,
+  #dashboard-screen #sec-overview .overflow-x-auto {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+  }
+
+  #dashboard-screen #sec-overview table {
+    min-width: 640px;
+  }
+
+  #dashboard-screen .reference-table {
+    min-width: 780px;
+  }
+
+  #dashboard-screen button,
+  #auth-screen button,
+  #auth-screen .landing-cta {
+    min-height: 44px;
+  }
+
+  #dashboard-screen input,
+  #dashboard-screen select,
+  #auth-screen input,
+  #auth-screen select {
+    min-height: 44px;
+    max-width: 100%;
+  }
+
+  #dashboard-screen .overview-reading-panel,
+  #dashboard-screen #device-credentials-output,
+  #dashboard-screen .notification-card,
+  #dashboard-screen #parameter-cards-grid > article {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+}
+
 #dashboard-screen main input,
 #dashboard-screen main select,
 #dashboard-screen main textarea {
