@@ -6,4 +6,4 @@ passlib
 bcrypt
 python-jose
 python-multipart
-psycopg[binary]
+psycopg2-binary
