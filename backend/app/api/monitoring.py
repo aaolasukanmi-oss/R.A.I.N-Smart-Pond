@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from app.core.database import get_db
 from app.core.rate_limit import rate_limiter
 from app.core.security import get_current_user, require_admin
+from app.core.sensor_alert_config import SENSOR_UNITS
 from app.models.user import User
 from app.models.pond import Pond, Farm
 from app.models.devices import Device, DeviceReading
@@ -26,8 +27,14 @@ from app.services.assessment_engine import (
 )
 from app.models.species import FishSpecies, SpeciesLimit, SpeciesParameter, SpeciesSource
 from app.models.security_event import SecurityEvent
+from app.models.sensor_alert import SensorAlert
 from app.services.device_status import pond_device_reading_state
 from app.services.device_security import is_ingest_ip_blocked, record_suspicious_attempt
+from app.services.sensor_alerts import (
+    evaluate_sensor_reading_alerts,
+    out_of_physical_range,
+    record_out_of_range_alerts,
+)
 from app.services.species_database import species_reference_catalog
 
 router = APIRouter(prefix="/api/monitoring", tags=["Water Quality Monitoring & Assessments"])
@@ -49,19 +56,19 @@ def get_species_references(db: Session = Depends(get_db)):
 class HardwarePayload(BaseModel):
     system_id_code: str
     temperature: Optional[float] = Field(
-        default=None, strict=True, ge=-5, le=60, allow_inf_nan=False
+        default=None, strict=True, allow_inf_nan=False
     )
     ph: Optional[float] = Field(
-        default=None, strict=True, ge=0, le=14, allow_inf_nan=False
+        default=None, strict=True, allow_inf_nan=False
     )
     conductivity: Optional[float] = Field(
         default=None, strict=True, allow_inf_nan=False
     )
     turbidity: Optional[float] = Field(
-        default=None, strict=True, ge=0, le=5.1, allow_inf_nan=False
+        default=None, strict=True, allow_inf_nan=False
     )
     tds_ppm: Optional[float] = Field(
-        default=None, strict=True, ge=0, le=2000, allow_inf_nan=False
+        default=None, strict=True, allow_inf_nan=False
     )
     is_demo: bool = False
 
@@ -175,6 +182,23 @@ def ingest_sensor_data(
         ("Turbidity", payload.turbidity, "sensor index"),
         ("TDS (ppm)", payload.tds_ppm, "ppm"),
     ]
+    detected_at = datetime.now(timezone.utc)
+    invalid_readings = [
+        (name, value, unit)
+        for name, value, unit in sensor_entries
+        if value is not None and out_of_physical_range(name, value)
+    ]
+    if invalid_readings:
+        if (
+            device.status == "paired"
+            and device.pond_id is not None
+            and not payload.is_demo
+        ):
+            record_out_of_range_alerts(db, device, invalid_readings, detected_at)
+        raise HTTPException(
+            status_code=422,
+            detail="Sensor value is outside the configured physical range.",
+        )
 
     recorded = []
     for name, val, unit in sensor_entries:
@@ -186,10 +210,16 @@ def ingest_sensor_data(
                 unit=unit,
                 source_type="sensor",
                 is_demo=payload.is_demo,
+                timestamp=detected_at,
             ))
             recorded.append(name)
 
-    device.last_seen_at = datetime.now(timezone.utc)
+    device.last_seen_at = detected_at
+    if recorded and device.status == "paired" and not payload.is_demo:
+        db.flush()
+        for name, val, _ in sensor_entries:
+            if val is not None:
+                evaluate_sensor_reading_alerts(db, device, name, val, detected_at)
     db.commit()
 
     pond_status = None
@@ -461,6 +491,51 @@ def get_my_notifications(db: Session = Depends(get_db), current_user: User = Dep
             "reading_timestamp": reading_timestamp,
         })
         results.append(result)
+    sensor_alerts = (
+        db.query(SensorAlert, Pond)
+        .join(Pond, Pond.id == SensorAlert.pond_id)
+        .order_by(desc(SensorAlert.detected_at))
+        .limit(100)
+        .all()
+    )
+    for alert, pond in sensor_alerts:
+        if not _can_access_pond(db, current_user, pond):
+            continue
+        is_open = alert.resolved_at is None
+        results.append({
+            "id": f"sensor-alert-{alert.id}",
+            "user_id": current_user.id,
+            "pond_id": alert.pond_id,
+            "severity": alert.severity,
+            "affected_parameter": (
+                f"{alert.alert_type.replace('_', ' ')}: {alert.parameter_name}"
+            ),
+            "actual_reading": (
+                (
+                    f"{alert.observed_value:g} "
+                    f"{SENSOR_UNITS.get(alert.parameter_name, '')}"
+                ).strip()
+                if alert.observed_value is not None
+                else "No reading"
+            ),
+            "recommended_range": "Configured sensor alert limit",
+            "possible_problem": (
+                f"{alert.details} Alert status: {'open' if is_open else 'resolved'}."
+            ),
+            "proposed_solution": alert.recommendation,
+            "reading_source": "Device sensor",
+            "reading_timestamp": alert.detected_at,
+            "is_read": not is_open,
+            "created_at": alert.detected_at,
+            "unit": None,
+            "reference_text": None,
+            "reason_warning": None,
+            "reason_danger": None,
+            "suggested_action": alert.recommendation,
+            "sources": [],
+            "alert_status": "open" if is_open else "resolved",
+            "device_id": alert.device_id,
+        })
     if current_user.role == "admin":
         security_alerts = (
             db.query(SecurityEvent)
@@ -499,10 +574,10 @@ def get_my_notifications(db: Session = Depends(get_db), current_user: User = Dep
                 "source_ip": event.source_ip,
                 "device_id_attempted": event.device_id_attempted,
             })
-        results.sort(
-            key=lambda result: _timestamp_key(result["created_at"]),
-            reverse=True,
-        )
+    results.sort(
+        key=lambda result: _timestamp_key(result["created_at"]),
+        reverse=True,
+    )
     return results
 
 

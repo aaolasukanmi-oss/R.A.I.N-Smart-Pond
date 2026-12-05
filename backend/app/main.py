@@ -1,5 +1,6 @@
 import logging
 import os
+from threading import Event, Thread
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -10,12 +11,23 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy.exc import SQLAlchemyError
 from app.core.database import engine, Base, SessionLocal
-from app.models import user, pond, monitoring, devices, species, security_event
+from app.core.sensor_alert_config import MISSING_DATA_SCAN_INTERVAL_SECONDS
+from app.models import (
+    user,
+    pond,
+    monitoring,
+    devices,
+    species,
+    security_event,
+    sensor_alert,
+)
 from app.api import auth, ponds, devices as devices_api
 from app.api import monitoring as monitoring_api
 from app.api import species as species_api
 from app.services.species_database import seed_fish_species_database
+from app.services.sensor_alerts import check_missing_sensor_data
 from app.core.schema_upgrade import upgrade_sqlite_schema
 
 SECURITY_HEADERS = {
@@ -57,6 +69,44 @@ app = FastAPI(
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _monitor_missing_sensor_data(stop_event: Event) -> None:
+    while not stop_event.is_set():
+        db = SessionLocal()
+        try:
+            check_missing_sensor_data(db)
+        except SQLAlchemyError:
+            db.rollback()
+            logger.exception("Missing sensor-data alert scan failed")
+        finally:
+            db.close()
+        if stop_event.wait(MISSING_DATA_SCAN_INTERVAL_SECONDS):
+            break
+
+
+@app.on_event("startup")
+def start_missing_sensor_data_monitor() -> None:
+    stop_event = Event()
+    monitor = Thread(
+        target=_monitor_missing_sensor_data,
+        args=(stop_event,),
+        name="missing-sensor-data-monitor",
+        daemon=True,
+    )
+    app.state.missing_sensor_data_stop = stop_event
+    app.state.missing_sensor_data_thread = monitor
+    monitor.start()
+
+
+@app.on_event("shutdown")
+def stop_missing_sensor_data_monitor() -> None:
+    stop_event = getattr(app.state, "missing_sensor_data_stop", None)
+    monitor = getattr(app.state, "missing_sensor_data_thread", None)
+    if stop_event is not None:
+        stop_event.set()
+    if monitor is not None:
+        monitor.join(timeout=5)
 
 
 @app.exception_handler(StarletteHTTPException)

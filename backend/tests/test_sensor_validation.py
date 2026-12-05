@@ -60,6 +60,7 @@ class SensorValidationTests(unittest.TestCase):
         boundaries = {
             "temperature": (-5, 60),
             "ph": (0, 14),
+            "conductivity": (0, 20000),
             "turbidity": (0, 5.1),
             "tds_ppm": (0, 2000),
         }
@@ -72,21 +73,22 @@ class SensorValidationTests(unittest.TestCase):
                     )
                     self.assertEqual(getattr(payload, field), value)
 
-    def test_measurements_outside_configured_ranges_are_rejected(self):
+    def test_out_of_range_numbers_reach_authenticated_ingest_validation(self):
         invalid_values = {
             "temperature": (-5.01, 60.01),
             "ph": (-0.01, 14.01),
+            "conductivity": (-0.01, 20000.01),
             "turbidity": (-0.01, 5.11),
             "tds_ppm": (-0.01, 2000.01),
         }
         for field, values in invalid_values.items():
             for value in values:
                 with self.subTest(field=field, value=value):
-                    with self.assertRaises(ValidationError):
-                        HardwarePayload(
-                            system_id_code="RAIN-TEST",
-                            **{field: value},
-                        )
+                    payload = HardwarePayload(
+                        system_id_code="RAIN-TEST",
+                        **{field: value},
+                    )
+                    self.assertEqual(getattr(payload, field), value)
 
     def test_non_numeric_measurements_are_rejected(self):
         for field in ("temperature", "ph", "conductivity", "turbidity", "tds_ppm"):
@@ -100,9 +102,6 @@ class SensorValidationTests(unittest.TestCase):
 
     def test_http_endpoint_returns_422_for_invalid_measurements(self):
         invalid_values = {
-            "temperature": 60.01,
-            "ph": -0.01,
-            "turbidity": 5.11,
             "tds_ppm": "not-a-number",
             "conductivity": "not-a-number",
         }

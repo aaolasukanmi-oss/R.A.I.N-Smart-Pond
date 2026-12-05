@@ -101,13 +101,42 @@ The server validates these inclusive ranges:
 | --- | ---: | ---: |
 | `temperature` | -5 | 60 |
 | `ph` | 0 | 14 |
+| `conductivity` | 0 | 20000 |
 | `turbidity` | 0 | 5.1 |
 | `tds_ppm` | 0 | 2000 |
 
 All supplied sensor readings must be finite JSON numbers; numeric strings,
-booleans, NaN, and infinity are rejected. The four ranged values must also be
-within their listed limits. Sensor fields may be omitted or `null`, and the
-endpoint does not require at least one reading.
+booleans, NaN, and infinity are rejected. Every supplied value must also be
+within its listed physical range. Sensor fields may be omitted or `null`, and
+the endpoint does not require at least one reading.
+
+## Sensor anomaly alerts
+
+For paired devices, the server creates pond alerts for a stuck sensor (30
+consecutive identical readings), a sudden change above its configured delta,
+missing readings (5 minutes after pairing or the last real reading), and
+out-of-range values. These alerts appear in the existing Alerts & Notifications
+list with severity and detection time. Only authenticated, paired-device
+out-of-range requests create an alert; those requests still receive `422` and
+are not stored as readings. Demo readings do not trigger anomaly alerts.
+
+Each alert stays open until readings recover: a stuck value changes, a jump is
+followed by a normal change, a valid reading resumes, or a sensor returns to
+range. While an alert is open, repeated detections do not create another copy.
+Missing-data checks run every 30 seconds in the backend.
+
+Defaults are centralized in `backend/app/core/sensor_alert_config.py` and can
+be adjusted there:
+
+| Parameter | Physical range | Sudden-jump limit |
+| --- | ---: | ---: |
+| Temperature | -5 to 60 °C | 5 °C |
+| pH | 0 to 14 | 2 |
+| Conductivity | 0 to 20000 µS/cm | 1000 µS/cm |
+| Turbidity | 0 to 5.1 | 1.0 |
+| TDS (ppm) | 0 to 2000 ppm | 500 ppm |
+
+Stuck detection uses 30 readings and missing-data detection uses 5 minutes.
 
 ## Authentication and validation responses
 
@@ -163,7 +192,7 @@ X-Device-Key: <DEVICE_KEY>
   "temperature": 28.5,
   "ph": 7.2,
   "conductivity": 420.0,
-  "turbidity": 18.0,
+  "turbidity": 1.8,
   "tds_ppm": 260.0,
   "is_demo": false
 }

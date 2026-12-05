@@ -368,9 +368,10 @@ async function loadCurrentUser() {
       if (!authToken || document.hidden) return;
       try {
         await refreshStatusViews();
+        await fetchNotifications();
       } catch (error) {
         const errorBox = document.getElementById("dashboard-error");
-        errorBox.textContent = `Unable to refresh device and pond status: ${error.message}`;
+        errorBox.textContent = `Unable to refresh device, pond, and alert status: ${error.message}`;
         errorBox.classList.remove("hidden");
       }
     }, 30000);
@@ -881,7 +882,7 @@ async function fetchNotifications() {
   const data = await readJsonResponse(res);
   if (!res.ok) throw new Error(data.detail || "Unable to load notifications.");
   const notifications = data.filter(
-    item => !isConductivityParameter(item.affected_parameter)
+    item => item.alert_status || !isConductivityParameter(item.affected_parameter)
   );
   const unreadCount = notifications.filter(item => !item.is_read).length;
   document.getElementById("notif-count").textContent = unreadCount;
