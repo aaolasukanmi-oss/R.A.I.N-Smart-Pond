@@ -1,15 +1,16 @@
 import hashlib
 import hmac
-from fastapi import APIRouter, Depends, HTTPException, Header, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Header, Query, Request, status
 from sqlalchemy.orm import Session
 from sqlalchemy import desc, or_
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional, Literal
 from datetime import datetime, timedelta, timezone
 from app.core.database import get_db
+from app.core.rate_limit import rate_limiter
 from app.core.security import get_current_user
 from app.models.user import User
-from app.models.pond import Pond, MonitoringSystem, Farm
+from app.models.pond import Pond, Farm
 from app.models.devices import Device, DeviceReading
 from app.models.monitoring import (
     SensorReading,
@@ -45,11 +46,21 @@ def get_species_references(db: Session = Depends(get_db)):
 
 class HardwarePayload(BaseModel):
     system_id_code: str
-    temperature: Optional[float] = None
-    ph: Optional[float] = None
-    conductivity: Optional[float] = None
-    turbidity: Optional[float] = None
-    tds_ppm: Optional[float] = None
+    temperature: Optional[float] = Field(
+        default=None, strict=True, ge=-5, le=60, allow_inf_nan=False
+    )
+    ph: Optional[float] = Field(
+        default=None, strict=True, ge=0, le=14, allow_inf_nan=False
+    )
+    conductivity: Optional[float] = Field(
+        default=None, strict=True, allow_inf_nan=False
+    )
+    turbidity: Optional[float] = Field(
+        default=None, strict=True, ge=0, le=5.1, allow_inf_nan=False
+    )
+    tds_ppm: Optional[float] = Field(
+        default=None, strict=True, ge=0, le=2000, allow_inf_nan=False
+    )
     is_demo: bool = False
 
 class ManualReadingPayload(BaseModel):
@@ -90,70 +101,40 @@ def _timestamp_key(value: datetime) -> datetime:
 @router.post("/ingest/sensor")
 def ingest_sensor_data(
     payload: HardwarePayload,
+    request: Request,
     db: Session = Depends(get_db),
     device_key: str = Header(default="", alias="X-Device-Key"),
 ):
+    system_id_code = payload.system_id_code.strip().upper()
+    client_ip = request.client.host if request.client else "unknown"
+    device_id_hash = hashlib.sha256(system_id_code.encode("utf-8")).hexdigest()
+    rate_limiter.check(
+        (
+            f"sensor:ip:{client_ip}",
+            f"sensor:device:{device_id_hash}",
+        ),
+        limit=30,
+        window_seconds=60,
+        detail="Too many sensor requests. Try again in 1 minute.",
+    )
     device = db.query(Device).filter(
-        Device.device_id == payload.system_id_code.strip().upper()
+        Device.device_id == system_id_code
     ).first()
-    if device:
-        supplied_hash = hashlib.sha256(device_key.encode("utf-8")).hexdigest()
-        if (
-            device.status == "revoked"
-            or not hmac.compare_digest(supplied_hash, device.device_key_hash)
-        ):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid device credentials.",
-            )
-
-        sensor_entries = [
-            ("Temperature", payload.temperature, "°C"),
-            ("pH", payload.ph, "pH"),
-            ("Conductivity", payload.conductivity, "µS/cm"),
-            ("Turbidity", payload.turbidity, "sensor index"),
-            ("TDS (ppm)", payload.tds_ppm, "ppm"),
-        ]
-        recorded = []
-        for name, val, unit in sensor_entries:
-            if val is not None:
-                db.add(DeviceReading(
-                    device_id=device.device_id,
-                    parameter_name=name,
-                    value=val,
-                    unit=unit,
-                    source_type="sensor",
-                    is_demo=payload.is_demo,
-                ))
-                recorded.append(name)
-
-        now = datetime.now(timezone.utc)
-        device.last_seen_at = now
-        db.commit()
-        pond_status = None
-        if device.status == "paired" and device.pond_id is not None:
-            pond = db.query(Pond).filter(Pond.id == device.pond_id).first()
-            if pond is not None:
-                evaluate_pond_health(pond, db)
-                pond_status = pond.health_status
-        return {
-            "message": "Sensor readings recorded",
-            "recorded_parameters": recorded,
-            "pond_status": pond_status,
-        }
-
-    system = db.query(MonitoringSystem).filter(
-        MonitoringSystem.system_id_code == payload.system_id_code.strip().upper()
-    ).first()
-    if not system:
+    if device is None:
         raise HTTPException(
-            status_code=404,
-            detail=f"ESP Device ID '{payload.system_id_code}' is not registered on the dashboard yet."
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Device not found.",
         )
 
-    pond = db.query(Pond).filter(Pond.monitoring_system_id == system.id).first()
-    if not pond:
-        raise HTTPException(status_code=404, detail="Device is registered, but not linked to any pond yet.")
+    supplied_hash = hashlib.sha256(device_key.encode("utf-8")).hexdigest()
+    if (
+        device.status == "revoked"
+        or not hmac.compare_digest(supplied_hash, device.device_key_hash)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid device credentials.",
+        )
 
     sensor_entries = [
         ("Temperature", payload.temperature, "°C"),
@@ -166,22 +147,30 @@ def ingest_sensor_data(
     recorded = []
     for name, val, unit in sensor_entries:
         if val is not None:
-            db.add(SensorReading(
-                pond_id=pond.id,
-                monitoring_system_id=system.id,
+            db.add(DeviceReading(
+                device_id=device.device_id,
                 parameter_name=name,
                 value=val,
                 unit=unit,
                 source_type="sensor",
-                is_demo=payload.is_demo
+                is_demo=payload.is_demo,
             ))
             recorded.append(name)
 
-    system.last_ping = datetime.now(timezone.utc)
+    device.last_seen_at = datetime.now(timezone.utc)
     db.commit()
 
-    evaluate_pond_health(pond, db)
-    return {"message": "Sensor readings recorded", "recorded_parameters": recorded, "pond_status": pond.health_status}
+    pond_status = None
+    if device.status == "paired" and device.pond_id is not None:
+        pond = db.query(Pond).filter(Pond.id == device.pond_id).first()
+        if pond is not None:
+            evaluate_pond_health(pond, db)
+            pond_status = pond.health_status
+    return {
+        "message": "Sensor readings recorded",
+        "recorded_parameters": recorded,
+        "pond_status": pond_status,
+    }
 
 # --- 2. MANUAL TEST KIT ENTRY ENDPOINT (Ammonia & Optional Dissolved Oxygen) ---
 

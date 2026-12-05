@@ -1,7 +1,10 @@
 import logging
+import os
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.encoders import jsonable_encoder
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -14,6 +17,28 @@ from app.api import monitoring as monitoring_api
 from app.api import species as species_api
 from app.services.species_database import seed_fish_species_database
 from app.core.schema_upgrade import upgrade_sqlite_schema
+
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+}
+
+DASHBOARD_ORIGIN = os.getenv("DASHBOARD_ORIGIN", "").strip().rstrip("/")
+dashboard_origin_url = urlsplit(DASHBOARD_ORIGIN)
+if (
+    dashboard_origin_url.scheme not in {"http", "https"}
+    or not dashboard_origin_url.netloc
+    or dashboard_origin_url.path
+    or dashboard_origin_url.query
+    or dashboard_origin_url.fragment
+    or dashboard_origin_url.username
+    or dashboard_origin_url.password
+):
+    raise RuntimeError(
+        "DASHBOARD_ORIGIN must be set to the dashboard origin, such as "
+        "https://dashboard.example.com."
+    )
 
 Base.metadata.create_all(bind=engine)
 
@@ -36,10 +61,26 @@ logger = logging.getLogger(__name__)
 
 @app.exception_handler(StarletteHTTPException)
 async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+    detail = (
+        "Internal server error."
+        if exc.status_code >= 500
+        else jsonable_encoder(exc.detail)
+    )
     return JSONResponse(
         status_code=exc.status_code,
-        content={"detail": jsonable_encoder(exc.detail)},
-        headers=exc.headers,
+        content={"detail": detail},
+        headers={**(exc.headers or {}), **SECURITY_HEADERS},
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def request_validation_exception_handler(
+    request: Request,
+    exc: RequestValidationError,
+):
+    return JSONResponse(
+        status_code=422,
+        content={"detail": "Invalid request."},
     )
 
 
@@ -52,19 +93,26 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
     return JSONResponse(
         status_code=500,
         content={"detail": "Internal server error."},
+        headers=SECURITY_HEADERS,
     )
 
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5500",
-        "http://127.0.0.1:5500",
-    ],
+    allow_origins=[DASHBOARD_ORIGIN],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    for name, value in SECURITY_HEADERS.items():
+        response.headers[name] = value
+    return response
+
 
 app.include_router(auth.router)
 app.include_router(ponds.router)

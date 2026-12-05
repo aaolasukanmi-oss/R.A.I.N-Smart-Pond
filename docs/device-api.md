@@ -37,7 +37,7 @@ authentication uses the JSON `system_id_code` plus the `X-Device-Key` header:
 1. `system_id_code` is trimmed and uppercased, then matched to a provisioned
    `Device.device_id`.
 2. The supplied key is SHA-256 hashed and compared with the stored device-key
-   hash using a constant-time comparison.
+   hash using a constant-time comparison. Only the hash is stored.
 3. A revoked device or an invalid/missing key is rejected.
 
 ## Device connection status
@@ -95,33 +95,48 @@ The request body is a JSON object:
 | `tds_ppm` | No | number | ppm | `TDS (ppm)` |
 | `is_demo` | No | boolean | none | Default is `false` |
 
-Pydantic validates `system_id_code` as a string and validates sensor values as
-floating-point numbers. An omitted sensor field or `null` is not recorded. The
-endpoint does not require at least one sensor value, enforce physical minimum
-or maximum ranges, or apply validation to unknown fields.
+The server validates these inclusive ranges:
+
+| Field | Minimum | Maximum |
+| --- | ---: | ---: |
+| `temperature` | -5 | 60 |
+| `ph` | 0 | 14 |
+| `turbidity` | 0 | 5.1 |
+| `tds_ppm` | 0 | 2000 |
+
+All supplied sensor readings must be finite JSON numbers; numeric strings,
+booleans, NaN, and infinity are rejected. The four ranged values must also be
+within their listed limits. Sensor fields may be omitted or `null`, and the
+endpoint does not require at least one reading.
 
 ## Authentication and validation responses
 
 - `401 Unauthorized` for a revoked Device or for a missing/incorrect
   `X-Device-Key`.
-- `404 Not Found` if neither a provisioned Device nor a legacy monitoring
-  system matches `system_id_code`.
-- `404 Not Found` if a legacy system is registered but is not linked to a pond.
-- Pydantic normally rejects a missing `system_id_code` or a sensor value that
-  cannot be parsed as a number with `422 Unprocessable Entity`.
+- `404 Not Found` with the generic message `Device not found.` if
+  `system_id_code` does not identify a provisioned Device.
+- `429 Too Many Requests` when the same device ID or client IP exceeds 30 sensor
+  requests in a rolling minute.
+- `422 Unprocessable Entity` for missing `system_id_code`, a non-numeric
+  reading, or a listed measurement outside its range.
 
 Do not use a dashboard password or bearer token as `X-Device-Key`.
-The request model requires `system_id_code` and validates supplied sensor
-values as numbers and `is_demo` as a boolean. Invalid or missing required body
-fields are rejected with `422`. The API does not enforce physical ranges,
-require at least one sensor value, or reject unknown JSON fields. It does not
-enforce a device-ID format; the dashboard's device-ID entry validation is
-stricter.
+The request model requires `system_id_code` and validates `is_demo` as a
+boolean. Invalid or missing required body fields are rejected with `422`.
+Unknown JSON fields are ignored. The API does not enforce a device-ID format;
+the dashboard's device-ID entry validation is stricter.
+
+`POST /api/auth/login` returns `429 Too Many Requests` after five failed
+attempts in 15 minutes for either the client IP or normalized username. Sensor
+ingestion is limited to 30 requests per rolling minute for either the device ID
+or client IP. Login and sensor-ingestion limits are held in process memory and
+reset on restart; separate application processes keep separate counters.
 
 For a provisioned device, a missing or incorrect `X-Device-Key`, or a revoked
-device, returns `401`. An ID not found as either a provisioned device or a
-legacy monitoring-system ID returns `404`. The endpoint returns `200` for a
-successfully recorded packet, including a packet with no sensor values.
+device, returns `401` with a generic credentials message. Unknown IDs, including
+IDs registered only as legacy monitoring systems, return `404 Device not
+found.` The endpoint returns `200` for a successfully recorded packet,
+including a packet with no sensor values.
 
 ## Example request
 
@@ -227,8 +242,8 @@ Validation and behavior:
   pond and farm, and removes the pairing-code hash.
 - The pairing code is one-time: pairing success consumes it.
 - Incorrect or invalid pairing attempts are recorded. Five incorrect attempts
-  within 15 minutes return `429 Too Many Requests`; the limit resets after
-  that window.
+  by one dashboard user within 15 minutes return `429 Too Many Requests`; the
+  limit resets after that window.
 - An already-paired device returns `409 Conflict`; a revoked device returns
   `400 Bad Request`.
 
@@ -254,15 +269,25 @@ Unpairing clears the pond and farm assignment. Because its pairing-code hash
 is cleared, an administrator must issue a new pairing code before pairing the
 device again.
 
-## Legacy monitoring-system fallback
-`pond_status` is `null` while a provisioned device is not paired to a pond.
-Once paired, the response contains the pond's current status.
+## Migrating legacy devices
 
-If no provisioned `Device` matches `system_id_code`, the endpoint searches for
-a legacy `MonitoringSystem` with the same uppercase ID. A legacy system must
-be linked to a pond for readings to be stored.
+The sensor endpoint now accepts only IDs present in the `devices` table. Legacy
+`MonitoringSystem` IDs and their API keys are not accepted for sensor ingestion.
+To migrate a NodeMCU:
 
-The legacy fallback does not verify `X-Device-Key` or the monitoring system's
-legacy API key. It is retained for compatibility and should not be treated as
-authenticated device ingestion. Provisioned Device credentials are the
-supported path for ESP8266/NodeMCU and other devices.
+1. As an administrator, create a provisioned Device with `POST /api/devices/`
+   and `{"count": 1}`. Save the returned `device_id`, `device_key`, and
+   `pairing_code`; the raw device key is returned only during provisioning and
+   the database stores its SHA-256 hash in `devices.device_key_hash`.
+2. Update the NodeMCU firmware to use the returned `device_id` as
+   `system_id_code` and send the returned key in the `X-Device-Key` header on
+   every `POST /api/monitoring/ingest/sensor` request.
+3. Pair the new Device to its pond using the returned pairing code and
+   `POST /api/devices/pair` (or the dashboard's pairing flow).
+4. Stop sending the legacy `MonitoringSystem` ID and retire its old API key.
+
+Existing provisioned Device keys are already stored as hashes; no database
+conversion is needed for those rows. If a device key has been lost, provision
+a replacement Device and update the firmware rather than attempting to recover
+the stored hash. Legacy sensor history remains associated with its old
+monitoring-system records.

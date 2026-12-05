@@ -367,6 +367,7 @@ class ThresholdAssessmentTests(unittest.TestCase):
                         tds_ppm=148.5,
                         is_demo=True,
                     ),
+                    SimpleNamespace(client=SimpleNamespace(host="127.0.0.1")),
                     db,
                     device_key=keys[pond.fish_species],
                 )

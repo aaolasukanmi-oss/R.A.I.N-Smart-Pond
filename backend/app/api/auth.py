@@ -1,9 +1,11 @@
+import hashlib
 import secrets
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 from app.core.database import get_db
+from app.core.rate_limit import rate_limiter
 from app.core.security import (
     get_password_hash,
     verify_password,
@@ -114,9 +116,25 @@ def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db))
 
 
 @router.post("/login", response_model=TokenResponse)
-def login(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
+def login(
+    request: Request,
+    form_data: OAuth2PasswordRequestForm = Depends(),
+    db: Session = Depends(get_db),
+):
     # Note: OAuth2PasswordRequestForm uses 'username' field for the user's username
     normalized_username = form_data.username.strip().lower()
+    client_ip = request.client.host if request.client else "unknown"
+    username_hash = hashlib.sha256(normalized_username.encode("utf-8")).hexdigest()
+    rate_keys = (
+        f"login:ip:{client_ip}",
+        f"login:username:{username_hash}",
+    )
+    attempt_time = rate_limiter.check(
+        rate_keys,
+        limit=5,
+        window_seconds=15 * 60,
+        detail="Too many login attempts. Try again in 15 minutes.",
+    )
     user = db.query(User).filter(func.lower(User.username) == normalized_username).first()
     if not user or not verify_password(form_data.password, user.hashed_password):
         raise HTTPException(
@@ -125,6 +143,7 @@ def login(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depend
         )
 
     access_token = create_access_token(data={"sub": user.username, "role": user.role})
+    rate_limiter.release(rate_keys, attempt_time)
     return {
         "access_token": access_token,
         "token_type": "bearer",
