@@ -138,6 +138,15 @@ be adjusted there:
 
 Stuck detection uses 30 readings and missing-data detection uses 5 minutes.
 
+## Pond explanation endpoint
+
+Signed-in users who can access a pond can request a rule-based explanation with
+`GET /api/ponds/{id}/explain` and the usual dashboard bearer token. The response
+contains only `summary`, `issues`, and `suggestions`. It uses current readings,
+the pond's configured species limits, and the existing rule-based status; it
+does not call an external AI service. Values and ranges in the explanation come
+from those readings and limits.
+
 ## Authentication and validation responses
 
 - `401 Unauthorized` for a revoked Device or for a missing/incorrect

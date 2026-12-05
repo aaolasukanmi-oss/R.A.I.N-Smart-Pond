@@ -1024,6 +1024,34 @@
   </div>
   </div>
 
+  <div id="pond-explanation-card" data-pond-id="" class="rounded-xl border border-slate-800 bg-slate-900 p-4">
+  <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+  <div>
+  <h3 class="font-bold text-white">Explain this pond</h3>
+  <p class="mt-1 text-xs text-slate-400">A rule-based explanation of the latest readings and species limits.</p>
+  </div>
+  <button id="explain-pond-button" type="button" onclick="explainSelectedPond()" class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-500">
+  Explain readings
+  </button>
+  </div>
+  <p id="pond-explanation-status" class="mt-3 text-sm text-slate-300">Select Explain readings to review this pond.</p>
+  <p id="pond-explanation-error" class="hidden mt-3 text-sm text-red-300" role="alert"></p>
+  <div id="pond-explanation-results" class="hidden mt-4 space-y-4">
+  <div>
+  <h4 class="text-xs font-bold uppercase tracking-wide text-slate-400">Summary</h4>
+  <p id="pond-explanation-summary" class="mt-1 text-sm text-slate-200"></p>
+  </div>
+  <div>
+  <h4 class="text-xs font-bold uppercase tracking-wide text-slate-400">Issues</h4>
+  <ul id="pond-explanation-issues" class="mt-1 list-disc space-y-1 pl-5 text-sm text-slate-300"></ul>
+  </div>
+  <div>
+  <h4 class="text-xs font-bold uppercase tracking-wide text-slate-400">Suggestions</h4>
+  <ul id="pond-explanation-suggestions" class="mt-1 list-disc space-y-1 pl-5 text-sm text-slate-300"></ul>
+  </div>
+  </div>
+  </div>
+
   <!-- Parameter Cards Grid -->
   <div>
   <h3 class="text-sm font-bold uppercase text-slate-400 mb-3">Monitored Parameters</h3>

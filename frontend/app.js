@@ -1171,9 +1171,81 @@ async function inspectPond(pondId) {
   await loadPondDetails();
 }
 
+function resetPondExplanation(pondId) {
+  const card = document.getElementById("pond-explanation-card");
+  card.dataset.pondId = String(pondId);
+  document.getElementById("pond-explanation-status").textContent =
+    "Select Explain readings to review this pond.";
+  document.getElementById("pond-explanation-error").classList.add("hidden");
+  document.getElementById("pond-explanation-results").classList.add("hidden");
+  document.getElementById("pond-explanation-summary").textContent = "";
+  document.getElementById("pond-explanation-issues").replaceChildren();
+  document.getElementById("pond-explanation-suggestions").replaceChildren();
+}
+
+function renderPondExplanationList(elementId, values, emptyMessage) {
+  const list = document.getElementById(elementId);
+  const items = values.length > 0 ? values : [emptyMessage];
+  list.replaceChildren(...items.map(value => {
+    const item = document.createElement("li");
+    item.textContent = value;
+    return item;
+  }));
+}
+
+async function explainSelectedPond() {
+  const pondId = document.getElementById("monitor-pond-select").value;
+  if (!pondId) return;
+
+  const card = document.getElementById("pond-explanation-card");
+  if (card.dataset.pondId !== String(pondId)) resetPondExplanation(pondId);
+  const button = document.getElementById("explain-pond-button");
+  const status = document.getElementById("pond-explanation-status");
+  const error = document.getElementById("pond-explanation-error");
+  button.disabled = true;
+  button.textContent = "Explaining...";
+  error.classList.add("hidden");
+  status.textContent = "Checking the latest readings and species limits...";
+
+  try {
+    const response = await fetch(
+      `${API_BASE}/api/ponds/${encodeURIComponent(pondId)}/explain`,
+      { headers: { Authorization: `Bearer ${authToken}` } }
+    );
+    const data = await readJsonResponse(response);
+    if (!response.ok) throw new Error(data.detail || "Unable to explain this pond.");
+    if (card.dataset.pondId !== String(pondId)) return;
+
+    document.getElementById("pond-explanation-summary").textContent = data.summary;
+    renderPondExplanationList(
+      "pond-explanation-issues",
+      data.issues,
+      "No issues were found in the available readings."
+    );
+    renderPondExplanationList(
+      "pond-explanation-suggestions",
+      data.suggestions,
+      "Continue regular monitoring."
+    );
+    document.getElementById("pond-explanation-results").classList.remove("hidden");
+    status.textContent = "Rule-based explanation based on the latest available data.";
+  } catch (requestError) {
+    error.textContent = requestError.message || "Unable to explain this pond.";
+    error.classList.remove("hidden");
+    status.textContent = "";
+  } finally {
+    button.disabled = false;
+    button.textContent = "Explain readings";
+  }
+}
+
 async function loadPondDetails(loadChart = true) {
   const pondId = document.getElementById("monitor-pond-select").value;
   if (!pondId) return;
+  const explanationCard = document.getElementById("pond-explanation-card");
+  if (explanationCard.dataset.pondId !== String(pondId)) {
+    resetPondExplanation(pondId);
+  }
 
   const res = await fetch(`${API_BASE}/api/monitoring/pond/${pondId}/latest`, { headers: { Authorization: `Bearer ${authToken}` }
   });

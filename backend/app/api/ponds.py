@@ -1,5 +1,7 @@
 import secrets
+from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from app.core.database import get_db
@@ -15,8 +17,63 @@ from app.schemas.pond import (
     PondResponse
 )
 from app.services.assessment_engine import evaluate_pond_health
+from app.services.assessment_engine import (
+    overall_pond_health_status,
+    pond_parameter_assessments,
+)
+from app.services.pond_explanation import build_pond_explanation
 
 router = APIRouter(prefix="/api/ponds", tags=["Pond & Monitoring System Management"])
+
+
+class PondExplanation(BaseModel):
+    summary: str
+    issues: List[str]
+    suggestions: List[str]
+
+
+def _can_access_pond(db: Session, user: User, pond: Pond) -> bool:
+    if user.role == "admin":
+        return user.farm_id == pond.farm_id or db.query(Farm.id).filter(
+            Farm.id == pond.farm_id,
+            Farm.admin_id == user.id,
+        ).first() is not None
+    if user.farm_id is not None and user.farm_id != pond.farm_id:
+        return False
+    if user.role == "farmer":
+        return pond.farmer_id == user.id
+    if user.role == "manager":
+        return pond.manager_id == user.id
+    return False
+
+
+@router.get("/{id}/explain", response_model=PondExplanation)
+def explain_pond(
+    id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    pond = db.query(Pond).filter(Pond.id == id).first()
+    if pond is None or not _can_access_pond(db, current_user, pond):
+        raise HTTPException(status_code=404, detail="Pond not found.")
+
+    parameters = pond_parameter_assessments(
+        db,
+        pond.id,
+        pond.species_id,
+        now=datetime.now(timezone.utc),
+    )
+    rule_status = overall_pond_health_status([
+        parameter["status"]
+        for parameter in parameters
+        if parameter["status"] is not None
+    ])
+    return build_pond_explanation(
+        pond.name,
+        rule_status,
+        parameters,
+        has_species_limits=bool(parameters),
+    )
 
 
 def _resolve_pond_species(
