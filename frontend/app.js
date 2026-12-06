@@ -14,6 +14,11 @@ const visiblePairingCodes = new Map();
 const ESP_MAC_ADDRESS_PATTERN = /^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/;
 const ESP_CHIP_ID_PATTERN = /^[0-9A-Fa-f]{6,8}$/;
 const RAIN_DEVICE_ID_PATTERN = /^RAIN-[0-9A-Fa-f]{6}$/;
+const OVERVIEW_METRIC_CONFIGS = [
+  { id: "dissolved_oxygen_mg_l", label: "Dissolved Oxygen" },
+  { id: "ph", label: "pH" },
+  { id: "ammonia_total_mg_l", label: "Total Ammonia (TAN)" }
+];
 
 // ==================== INITIALIZATION ====================
 window.addEventListener("DOMContentLoaded", async () => {
@@ -430,6 +435,7 @@ async function refreshAllData() {
   const errorBox = document.getElementById("dashboard-error");
   errorBox.classList.add("hidden");
   errorBox.textContent = "";
+  renderOverviewMetricsLoading();
 
   try {
     await fetchSpecies();
@@ -442,6 +448,9 @@ async function refreshAllData() {
       await fetchAdminSystemsAndStaff();
     }
   } catch (err) {
+    if (document.getElementById("overview-metrics-grid").dataset.state === "loading") {
+      renderOverviewMetricsError();
+    }
     errorBox.textContent = `Dashboard opened, but some data could not be loaded: ${err.message}`;
     errorBox.classList.remove("hidden");
   }
@@ -456,6 +465,60 @@ async function refreshStatusViews() {
     monitorSelect.value = selectedPondId;
     await loadPondDetails(false);
   }
+}
+
+function renderPondHealthTable() {
+  const tbody = document.getElementById("pond-health-table-body");
+  const search = document.getElementById("pond-health-search");
+  const status = document.getElementById("pond-health-search-status");
+  const query = search.value.trim().toLocaleLowerCase();
+  const filteredPonds = userPonds.filter(pond => [
+    pond.pond_id_code,
+    pond.name,
+    pondSpeciesName(pond.species_id),
+    pond.health_status
+  ].some(value => String(value || "").toLocaleLowerCase().includes(query)));
+
+  if (!userPonds.length) {
+    status.textContent = "No ponds to search yet.";
+    tbody.innerHTML = `<tr><td colspan="5" class="py-6 text-center text-slate-500">No ponds yet. Add a pond to begin monitoring.</td></tr>`;
+    return;
+  }
+
+  status.textContent = query && !filteredPonds.length
+    ? "No ponds match your search."
+    : query
+      ? `Showing ${filteredPonds.length} of ${userPonds.length} ponds.`
+      : `${userPonds.length} ${userPonds.length === 1 ? "pond" : "ponds"}.`;
+
+  if (!filteredPonds.length) {
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 5;
+    cell.className = "py-6 text-center text-slate-500";
+    cell.textContent = "No ponds match your search. Try another name, code, species, or status.";
+    row.appendChild(cell);
+    tbody.replaceChildren(row);
+    return;
+  }
+
+  tbody.innerHTML = filteredPonds.map(pond => `
+    <tr class="hover:bg-slate-800/40 transition">
+      <td class="py-3.5 px-6 font-mono font-semibold text-white">${pond.pond_id_code}</td>
+      <td class="py-3.5 px-6 text-slate-300">${pond.name}</td>
+      <td class="py-3.5 px-6 text-slate-300">${pondSpeciesName(pond.species_id)}</td>
+      <td class="py-3.5 px-6">${renderStatusBadge(pond.health_status)}</td>
+      <td class="py-3.5 px-6 text-right">
+        <button onclick="inspectPond(${pond.id})" class="px-3 py-1 bg-emerald-600/20 hover:bg-emerald-600/40 text-emerald-400 border border-emerald-500/30 rounded text-xs font-semibold">
+          Inspect
+        </button>
+      </td>
+    </tr>
+  `).join("");
+}
+
+function filterPondHealthOverview() {
+  renderPondHealthTable();
 }
 
 async function fetchPonds(loadSelectedDetails = true) {
@@ -476,25 +539,7 @@ async function fetchPonds(loadSelectedDetails = true) {
   ).length;
   document.getElementById("kpi-unavailable").textContent = unavailablePondCount > 0 ? unavailablePondCount : "-";
 
-  // Populate Pond Health Overview Table
-  const tbody = document.getElementById("pond-health-table-body");
-  if (userPonds.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="5" class="py-6 text-center text-slate-500">No ponds available for your account yet.</td></tr>`;
-  } else {
-    tbody.innerHTML = userPonds.map(pond => `
-      <tr class="hover:bg-slate-800/40 transition">
-        <td class="py-3.5 px-6 font-mono font-semibold text-white">${pond.pond_id_code}</td>
-        <td class="py-3.5 px-6 text-slate-300">${pond.name}</td>
-        <td class="py-3.5 px-6 text-slate-300">${pondSpeciesName(pond.species_id)}</td>
-        <td class="py-3.5 px-6">${renderStatusBadge(pond.health_status)}</td>
-        <td class="py-3.5 px-6 text-right">
-          <button onclick="inspectPond(${pond.id})" class="px-3 py-1 bg-emerald-600/20 hover:bg-emerald-600/40 text-emerald-400 border border-emerald-500/30 rounded text-xs font-semibold">
-            Inspect
-          </button>
-        </td>
-      </tr>
-    `).join("");
-  }
+  renderPondHealthTable();
 
   // Populate Pond Dropdowns
   const monitorSelect = document.getElementById("monitor-pond-select");
@@ -547,6 +592,7 @@ async function fetchPonds(loadSelectedDetails = true) {
 
 function renderOverviewPond(data) {
   const select = document.getElementById("overview-pond-select");
+  const title = document.getElementById("overview-pond-title");
   const statusElement = document.getElementById("overview-pond-status");
   const statusNote = document.getElementById("overview-pond-status-note");
   const scene = document.getElementById("overview-pond-scene");
@@ -564,18 +610,33 @@ function renderOverviewPond(data) {
     SAFE: "state-safe",
     ALERT: "state-warning",
     ENDANGERED: "state-danger",
-    "DATA UNAVAILABLE": "state-unavailable"
+    "DATA UNAVAILABLE": "state-unavailable",
+    Unavailable: "state-warning"
+  };
+  const statusLabels = {
+    SAFE: "✓ SAFE",
+    ALERT: "⚠ ALERT",
+    ENDANGERED: "! ENDANGERED",
+    "DATA UNAVAILABLE": "— DATA UNAVAILABLE",
+    Unavailable: "⚠ SENSOR OFFLINE"
+  };
+  const statusShapes = {
+    SAFE: "safe",
+    ALERT: "warning",
+    ENDANGERED: "danger",
+    "DATA UNAVAILABLE": "unavailable",
+    Unavailable: "warning"
   };
   const statusNotes = {
     SAFE: "The latest stored assessment is Safe. Open the full view to inspect readings and reference limits.",
     ALERT: "The latest stored assessment reports an alert. Open the full view for measured values and suggested actions.",
     ENDANGERED: "The latest stored assessment reports danger. Open the full view for measured values and suggested actions.",
     "DATA UNAVAILABLE": "No usable assessment is available. The scene remains neutral; missing data is never shown as Safe.",
-    "Unavailable": "No paired-device reading has arrived within five minutes."
+    "Unavailable": "No paired-device reading has arrived within five minutes. Check the sensor connection or retest manually."
   };
 
-  statusElement.textContent = status;
-  statusElement.className = `overview-status-pill ${statusClasses[status]}`;
+  statusElement.textContent = statusLabels[status] || status;
+  statusElement.className = `overview-status-pill ${statusClasses[status]} rsr-badge rsr-state--${statusShapes[status]}`;
   statusNote.textContent = status === "Unavailable" && data && data.last_device_reading_at
     ? `${statusNotes[status]} Last reading: ${new Intl.DateTimeFormat("en-NG", {
       dateStyle: "medium",
@@ -588,19 +649,32 @@ function renderOverviewPond(data) {
 
   if (!data) {
     select.value = "";
+    title.textContent = "The Living Pond";
     pondCode.textContent = "NO POND SELECTED";
     pondSpecies.textContent = "Species unavailable";
     scene.setAttribute("aria-label", "Neutral pond illustration. No live pond data selected.");
-    readingValue.textContent = "No readings yet";
-    readingMeta.textContent = "No sensor or test-kit reading is available.";
+    readingValue.textContent = userPonds.length ? "Choose a pond" : "No pond data yet";
+    readingMeta.textContent = userPonds.length
+      ? "Select a pond above to view its latest readings."
+      : "Add a pond, then record a test or pair a sensor.";
+    renderOverviewMetrics(null, "");
     return;
   }
 
   select.value = String(data.pond_id);
+  title.textContent = data.pond_name
+    ? `${data.pond_name} — ${data.pond_id_code || "Pond"}`
+    : "The Living Pond";
   pondCode.textContent = data.pond_id_code || "POND";
   pondSpecies.textContent = data.species
     ? `${data.species.display_name} (${data.species.scientific_name})`
     : "Choose a species";
+  renderOverviewMetrics(
+    data.parameters,
+    data.pond_name
+      ? `${data.pond_name} · ${data.pond_id_code || "Pond"}`
+      : ""
+  );
   scene.setAttribute(
     "aria-label",
     `Illustrative pond status for ${data.pond_name || data.pond_id_code}: ${status}. Fish behaviour is not detected.`
@@ -621,19 +695,234 @@ function renderOverviewPond(data) {
   });
 
   if (!latestReading) {
-    readingValue.textContent = "No readings yet";
-    readingMeta.textContent = "No sensor or test-kit reading is available.";
+    const hasStaleSensor = (data.parameters || []).some(parameter =>
+      parameter.stale && parameter.input_method === "sensor" && hasReadingValue(parameter.value)
+    );
+    readingValue.textContent = hasStaleSensor ? "Sensor offline" : "No current reading";
+    readingMeta.textContent = hasStaleSensor
+      ? "No recent sensor reading. Check the device or record a manual test."
+      : "Add a test-kit reading or check that a sensor is paired.";
     return;
   }
 
-  readingValue.textContent = `${latestReading.value}${latestReading.unit ? ` ${latestReading.unit}` : ""}`;
+  const readingText = `${latestReading.value}${latestReading.unit ? ` ${latestReading.unit}` : ""}`;
+  readingValue.textContent = latestReading.stale ? `Old sample: ${readingText}` : readingText;
   const timestampLabel = Number.isFinite(latestTimestamp)
     ? new Date(latestTimestamp).toLocaleString()
     : "Timestamp unavailable";
   const sourceLabel = latestReading.input_method === "manual"
     ? "Manual test kit"
     : latestReading.input_method === "calculated" ? "Calculated NH3" : "Sensor";
-  readingMeta.textContent = `${latestReading.parameter_name} · ${sourceLabel} · ${timestampLabel}`;
+  readingMeta.textContent = latestReading.stale
+    ? `⚠ Old sample — retest before relying on it. ${latestReading.parameter_name} · ${sourceLabel} · ${timestampLabel}`
+    : `${latestReading.parameter_name} · ${sourceLabel} · ${timestampLabel}`;
+}
+
+function renderOverviewMetricsLoading() {
+  const container = document.getElementById("overview-metrics-grid");
+  container.dataset.state = "loading";
+  container.setAttribute("aria-busy", "true");
+  const announcement = document.createElement("p");
+  announcement.className = "sr-only";
+  announcement.setAttribute("role", "status");
+  announcement.textContent = "Loading the latest pond readings.";
+  const cards = OVERVIEW_METRIC_CONFIGS.map(config => {
+    const card = document.createElement("article");
+    card.className = "pond-metric-card pond-metric-skeleton";
+    card.setAttribute("aria-hidden", "true");
+    const name = document.createElement("span");
+    name.className = "skeleton-bar skeleton-label";
+    name.textContent = config.label;
+    const value = document.createElement("span");
+    value.className = "skeleton-bar skeleton-value";
+    const detail = document.createElement("span");
+    detail.className = "skeleton-bar skeleton-detail";
+    card.append(name, value, detail);
+    return card;
+  });
+  container.replaceChildren(announcement, ...cards);
+}
+
+function renderOverviewMetricsError() {
+  const container = document.getElementById("overview-metrics-grid");
+  container.dataset.state = "error";
+  container.setAttribute("aria-busy", "false");
+  const message = document.createElement("div");
+  message.className = "pond-metrics-message pond-metrics-error";
+  message.setAttribute("role", "alert");
+  const icon = document.createElement("span");
+  icon.className = "pond-message-icon";
+  icon.setAttribute("aria-hidden", "true");
+  icon.textContent = "!";
+  const copy = document.createElement("p");
+  copy.textContent = "Couldn't load the latest readings. Check your connection and try again.";
+  const retry = document.createElement("button");
+  retry.type = "button";
+  retry.className = "pond-state-action";
+  retry.textContent = "Retry";
+  retry.addEventListener("click", () => {
+    if (document.getElementById("overview-pond-select").value) {
+      selectOverviewPond();
+    } else {
+      refreshAllData();
+    }
+  });
+  message.append(icon, copy, retry);
+  container.replaceChildren(message);
+}
+
+function renderOverviewMetricsEmpty(pondDescription) {
+  const container = document.getElementById("overview-metrics-grid");
+  container.dataset.state = "empty";
+  container.setAttribute("aria-busy", "false");
+  const message = document.createElement("div");
+  message.className = "pond-metrics-message pond-metrics-empty";
+  const icon = document.createElement("span");
+  icon.className = "pond-empty-icon";
+  icon.setAttribute("aria-hidden", "true");
+  icon.textContent = "💧";
+  const copy = document.createElement("div");
+  const title = document.createElement("h4");
+  const detail = document.createElement("p");
+  if (pondDescription) {
+    title.textContent = "No readings to display";
+    detail.textContent = "Check the species setup, add a test-kit reading, or install/pair a sensor.";
+  } else if (userPonds.length) {
+    title.textContent = "Choose a pond to get started";
+    detail.textContent = "Select a pond above to see its readings and status.";
+  } else {
+    title.textContent = "No ponds yet";
+    detail.textContent = "Add a pond before recording a test or pairing a sensor.";
+  }
+  copy.append(title, detail);
+  message.append(icon, copy);
+
+  const actions = document.createElement("div");
+  actions.className = "pond-empty-actions";
+  if (pondDescription) {
+    const addTest = document.createElement("button");
+    addTest.type = "button";
+    addTest.className = "pond-state-action";
+    addTest.textContent = "Add a test";
+    addTest.addEventListener("click", () => showSection("manual-entry"));
+    const manageDevices = document.createElement("button");
+    manageDevices.type = "button";
+    manageDevices.className = "pond-state-action pond-state-action-secondary";
+    manageDevices.textContent = "Manage sensors";
+    manageDevices.addEventListener("click", () => showSection("ponds-manage"));
+    actions.append(addTest, manageDevices);
+  } else if (!userPonds.length) {
+    const addPond = document.createElement("button");
+    addPond.type = "button";
+    addPond.className = "pond-state-action";
+    addPond.textContent = "Add a pond";
+    addPond.addEventListener("click", () => showSection("ponds-manage"));
+    actions.appendChild(addPond);
+  }
+  if (actions.childElementCount) message.appendChild(actions);
+  container.replaceChildren(message);
+}
+
+function renderOverviewMetrics(parameters, pondDescription) {
+  const byId = new Map(
+    (Array.isArray(parameters) ? parameters : [])
+      .map(parameter => [parameter.parameter_id, parameter])
+  );
+  const container = document.getElementById("overview-metrics-grid");
+  const pondLabel = document.getElementById("overview-metrics-pond");
+  pondLabel.textContent = pondDescription || "Select a pond to view its latest readings.";
+
+  const hasAnyReading = OVERVIEW_METRIC_CONFIGS.some(config =>
+    hasReadingValue(byId.get(config.id)?.value)
+  );
+  if (!hasAnyReading) {
+    renderOverviewMetricsEmpty(pondDescription);
+    return;
+  }
+
+  container.dataset.state = "ready";
+  container.setAttribute("aria-busy", "false");
+  const statusLabels = {
+    Safe: "✓ OK",
+    Warning: "⚠ Moderate",
+    Danger: "! Outside range",
+    Incomplete: "— No current reading"
+  };
+  const cards = OVERVIEW_METRIC_CONFIGS.map(config => {
+    const parameter = byId.get(config.id);
+    const stale = Boolean(parameter?.stale);
+    const status = stale ? "Warning" : parameter?.status || "Unavailable";
+    const statusShape = {
+      Safe: "safe",
+      Warning: "warning",
+      Danger: "danger",
+      Incomplete: "incomplete",
+      Unavailable: "unavailable"
+    }[status] || "unavailable";
+    const card = document.createElement("article");
+    card.className = `pond-metric-card rsr-tile rsr-state--${statusShape}`;
+    card.dataset.status = status.toLowerCase();
+    card.dataset.stale = String(stale);
+
+    const name = document.createElement("h4");
+    name.textContent = parameter?.label || config.label;
+    const value = document.createElement("p");
+    value.className = "pond-metric-value";
+    const hasValue = hasReadingValue(parameter?.value);
+    value.textContent = parameter && hasValue
+      ? `${stale ? "Old: " : ""}${formatParameterValue(parameter)}`
+      : "No reading";
+
+    const badge = document.createElement("span");
+    badge.className = "pond-metric-status rsr-badge";
+    let badgeLabel = statusLabels[status] || "Not assessed";
+    if (stale && hasValue && parameter?.input_method === "sensor") {
+      badgeLabel = "⚠ Sensor offline";
+    } else if (stale && hasValue) {
+      badgeLabel = "⚠ Old sample — retest";
+    } else if (stale && parameter?.input_method === "sensor") {
+      badgeLabel = "⚠ No current sensor reading";
+    } else if (stale) {
+      badgeLabel = "— No current reading";
+    }
+    badge.textContent = badgeLabel;
+
+    const note = document.createElement("p");
+    note.className = "pond-metric-note";
+    if (stale && hasValue && parameter?.input_method === "sensor") {
+      note.textContent = "No recent sensor update. Check the device or record a manual test.";
+    } else if (stale && !hasValue && parameter?.input_method === "sensor") {
+      note.textContent = "No current sensor reading. Check whether a sensor is paired, or add a test-kit result.";
+    } else if (stale && hasValue) {
+      note.textContent = "This sample is out of date; record a fresh reading.";
+    } else if (!parameter || !hasValue) {
+      note.textContent = "No current reading. Add a test-kit result or check the sensor.";
+    } else if (status === "Safe") {
+      note.textContent = parameter.safe_range
+        ? `Safe range: ${parameter.safe_range}`
+        : "Within its configured safe range.";
+    } else if (status === "Warning") {
+      note.textContent = parameter.reason_warning || "Outside its safe range.";
+    } else if (status === "Danger") {
+      note.textContent = parameter.reason_danger || "Outside its warning limits.";
+    } else if (status === "Incomplete") {
+      note.textContent = "No current reading is available.";
+    } else {
+      note.textContent = "No rule-based status is available.";
+    }
+
+    const timestamp = document.createElement("p");
+    timestamp.className = "pond-metric-time";
+    timestamp.textContent = parameter?.timestamp
+      ? formatReadingTimestamp(parameter.timestamp)
+      : "Reading time unavailable";
+    card.append(name, value, badge, note);
+    const ruler = renderParameterRuler(parameter);
+    if (ruler) card.appendChild(ruler);
+    card.appendChild(timestamp);
+    return card;
+  });
+  container.replaceChildren(...cards);
 }
 
 async function selectOverviewPond() {
@@ -1030,15 +1319,15 @@ async function fetchSecurityEvents() {
 
 function renderStatusBadge(status) {
   if (status === "SAFE") {
-    return `<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">SAFE</span>`;
+    return `<span class="rsr-badge rsr-state--safe px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">✓ SAFE</span>`;
   } else if (status === "ALERT") {
-    return `<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-500/15 text-amber-400 border border-amber-500/30">ALERT</span>`;
+    return `<span class="rsr-badge rsr-state--warning px-2.5 py-1 rounded-full text-xs font-bold bg-amber-500/15 text-amber-400 border border-amber-500/30">⚠ ALERT</span>`;
   } else if (status === "ENDANGERED") {
-    return `<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-red-500/15 text-red-400 border border-red-500/30">ENDANGERED</span>`;
+    return `<span class="rsr-badge rsr-state--danger px-2.5 py-1 rounded-full text-xs font-bold bg-red-500/15 text-red-400 border border-red-500/30">! ENDANGERED</span>`;
   } else if (status === "Unavailable") {
-    return `<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-800 text-slate-300 border border-slate-600">Unavailable</span>`;
+    return `<span class="rsr-badge rsr-state--warning px-2.5 py-1 rounded-full text-xs font-bold bg-amber-500/15 text-amber-400 border border-amber-500/30">⚠ SENSOR OFFLINE</span>`;
   }
-  return `<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700">DATA UNAVAILABLE</span>`;
+  return `<span class="rsr-badge rsr-state--unavailable px-2.5 py-1 rounded-full text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700">— DATA UNAVAILABLE</span>`;
 }
 
 function formatReadingSource(source, fallback) {
@@ -1075,9 +1364,94 @@ function formatParameterValue(param) {
   return `${param.value}${param.unit ? ` ${param.unit}` : ""}`;
 }
 
+function parseParameterRange(range) {
+  if (typeof range !== "string") return null;
+  const interval = range.match(/(-?\d+(?:\.\d+)?)\s*[–—-]\s*(-?\d+(?:\.\d+)?)/);
+  if (interval) {
+    return { min: Number(interval[1]), max: Number(interval[2]) };
+  }
+  const lower = range.match(/[≥>]\s*(-?\d+(?:\.\d+)?)/);
+  const upper = range.match(/[≤<]\s*(-?\d+(?:\.\d+)?)/);
+  if (!lower && !upper) return null;
+  return {
+    min: lower ? Number(lower[1]) : null,
+    max: upper ? Number(upper[1]) : null
+  };
+}
+
+function renderParameterRuler(parameter) {
+  const safe = parseParameterRange(parameter?.safe_range);
+  const warning = parseParameterRange(parameter?.warning_range);
+  const hasWarningDomain = warning && warning.min !== null && warning.max !== null;
+  const hasSafeDomain = safe && safe.min !== null && safe.max !== null;
+  const domain = hasWarningDomain ? warning : hasSafeDomain ? safe : null;
+  if (!domain || !Number.isFinite(domain.min) || !Number.isFinite(domain.max) || domain.max <= domain.min) {
+    return null;
+  }
+
+  const ruler = document.createElement("div");
+  const hasValue = hasReadingValue(parameter?.value);
+  const isCurrent = hasValue && !parameter.stale && Number.isFinite(Number(parameter.value));
+  ruler.className = `rsr-ruler${isCurrent ? "" : " rsr-ruler--empty"}`;
+  ruler.setAttribute("role", "img");
+  ruler.setAttribute(
+    "aria-label",
+    isCurrent
+      ? `Current ${parameter.label || parameter.parameter_name} reading: ${parameter.value}${parameter.unit ? ` ${parameter.unit}` : ""}. Safe range: ${parameter.safe_range || "not specified"}. Warning range: ${parameter.warning_range || "not specified"}.`
+      : `No current ${parameter.label || parameter.parameter_name} reading to place on the range scale.`
+  );
+
+  if (hasWarningDomain) {
+    const warningBand = document.createElement("span");
+    warningBand.className = "rsr-ruler__band rsr-ruler__band--warn";
+    warningBand.style.left = "0%";
+    warningBand.style.width = "100%";
+    ruler.appendChild(warningBand);
+  }
+
+  if (safe) {
+    const safeMin = safe.min === null ? domain.min : safe.min;
+    const safeMax = safe.max === null ? domain.max : safe.max;
+    const left = Math.max(0, Math.min(100, ((safeMin - domain.min) / (domain.max - domain.min)) * 100));
+    const right = Math.max(0, Math.min(100, ((safeMax - domain.min) / (domain.max - domain.min)) * 100));
+    if (right > left) {
+      const safeBand = document.createElement("span");
+      safeBand.className = "rsr-ruler__band rsr-ruler__band--safe";
+      safeBand.style.left = `${left}%`;
+      safeBand.style.width = `${right - left}%`;
+      ruler.appendChild(safeBand);
+    }
+  }
+
+  if (isCurrent) {
+    const position = Math.max(0, Math.min(
+      100,
+      ((Number(parameter.value) - domain.min) / (domain.max - domain.min)) * 100
+    ));
+    const marker = document.createElement("span");
+    marker.className = "rsr-ruler__marker";
+    marker.style.left = `${position}%`;
+    ruler.appendChild(marker);
+  }
+
+  const scale = document.createElement("div");
+  scale.className = "rsr-scale";
+  scale.setAttribute("aria-hidden", "true");
+  const minimum = document.createElement("span");
+  minimum.textContent = `${domain.min} ${parameter.unit || ""}`.trim();
+  const maximum = document.createElement("span");
+  maximum.textContent = `${domain.max} ${parameter.unit || ""}`.trim();
+  scale.append(minimum, maximum);
+
+  const wrapper = document.createElement("div");
+  wrapper.className = "rsr-scale-wrap";
+  wrapper.append(ruler, scale);
+  return wrapper;
+}
+
 function renderParameterCard(param, parameters = []) {
   const card = document.createElement("article");
-  card.className = "bg-slate-900 border border-slate-800 rounded-xl p-5";
+  card.className = "bg-slate-900 border border-slate-800 rounded-xl p-5 rsr-tile";
 
   const heading = document.createElement("div");
   heading.className = "flex items-center justify-between gap-2";
@@ -1111,8 +1485,36 @@ function renderParameterCard(param, parameters = []) {
     "Not assessed": "border-slate-700 bg-slate-800 text-slate-400"
   };
   const status = document.createElement("span");
-  status.className = `inline-flex mt-3 rounded-full border px-2.5 py-1 text-xs font-bold ${statusStyles[param.status] || statusStyles["Not assessed"]}`;
-  status.textContent = param.status || "Not assessed";
+  const statusShape = param.stale
+    ? "warning"
+    : {
+      Safe: "safe",
+      Warning: "warning",
+      Danger: "danger",
+      Incomplete: "incomplete"
+    }[param.status] || "unavailable";
+  card.classList.add(`rsr-state--${statusShape}`);
+  status.className = `rsr-badge rsr-state--${statusShape} inline-flex mt-3 rounded-full border px-2.5 py-1 text-xs font-bold ${
+    param.stale
+      ? "border-amber-500/30 bg-amber-500/10 text-amber-200"
+      : statusStyles[param.status] || statusStyles["Not assessed"]
+  }`;
+  if (param.stale && hasReadingValue(param.value) && param.input_method === "sensor") {
+    status.textContent = "⚠ Sensor offline";
+  } else if (param.stale && hasReadingValue(param.value)) {
+    status.textContent = "⚠ Old sample — retest";
+  } else if (param.stale && param.input_method === "sensor") {
+    status.textContent = "⚠ No current sensor reading";
+  } else if (param.stale) {
+    status.textContent = "— No current reading";
+  } else {
+    status.textContent = {
+      Safe: "✓ OK",
+      Warning: "⚠ WARNING",
+      Danger: "! OUTSIDE RANGE",
+      Incomplete: "— NO CURRENT READING"
+    }[param.status] || param.status || "Not assessed";
+  }
 
   card.append(heading, value);
   const sourceLine = document.createElement("p");
@@ -1184,6 +1586,8 @@ function renderParameterCard(param, parameters = []) {
 
     card.appendChild(details);
   }
+  const ruler = renderParameterRuler(param);
+  if (ruler) card.appendChild(ruler);
   return card;
 }
 
@@ -1269,10 +1673,18 @@ async function loadPondDetails(loadChart = true) {
     resetPondExplanation(pondId);
   }
 
-  const res = await fetch(`${API_BASE}/api/monitoring/pond/${pondId}/latest`, { headers: { Authorization: `Bearer ${authToken}` }
-  });
-  const data = await readJsonResponse(res);
-  if (!res.ok) throw new Error(data.detail || "Unable to load pond details.");
+  renderOverviewMetricsLoading();
+  let data;
+  try {
+    const res = await fetch(`${API_BASE}/api/monitoring/pond/${pondId}/latest`, {
+      headers: { Authorization: `Bearer ${authToken}` }
+    });
+    data = await readJsonResponse(res);
+    if (!res.ok) throw new Error(data.detail || "Unable to load pond details.");
+  } catch (error) {
+    renderOverviewMetricsError();
+    throw error;
+  }
 
   document.getElementById("overview-pond-select").value = String(data.pond_id);
   renderOverviewPond(data);
@@ -1377,6 +1789,14 @@ async function loadParameterChart() {
   emptyMessage.classList.add("hidden");
   emptyMessage.textContent = "";
   const ctx = document.getElementById("wqChart").getContext("2d");
+  const chartTheme = getComputedStyle(document.getElementById("dashboard-screen"));
+  const chartColors = {
+    safe: chartTheme.getPropertyValue("--rsr-safe").trim() || "#C8FF2E",
+    safeFill: chartTheme.getPropertyValue("--rsr-safe-fill").trim() || "rgba(200, 255, 46, 0.12)",
+    ink: chartTheme.getPropertyValue("--rsr-ink").trim() || "#FFF8E7",
+    muted: chartTheme.getPropertyValue("--rsr-muted").trim() || "#B9B2F0",
+    grid: chartTheme.getPropertyValue("--rsr-grid").trim() || "rgba(255, 248, 231, 0.12)"
+  };
   if (wqChartInstance) wqChartInstance.destroy();
 
   try {
@@ -1403,7 +1823,7 @@ async function loadParameterChart() {
         datasets: [{
           label: `${xParam} vs ${yParam}`,
           data: points,
-          backgroundColor: "#00E5FF",
+          backgroundColor: chartColors.safe,
           pointRadius: 4,
           pointHoverRadius: 6
         }]
@@ -1411,15 +1831,15 @@ async function loadParameterChart() {
       scales = {
         x: {
           type: "linear",
-          title: { display: true, text: `${xParam}${xUnit}`, color: "#8A9BA8" },
-          ticks: { color: "#8A9BA8" },
-          grid: { color: "rgba(255, 255, 255, 0.08)" }
+          title: { display: true, text: `${xParam}${xUnit}`, color: chartColors.muted },
+          ticks: { color: chartColors.muted },
+          grid: { color: chartColors.grid }
         },
         y: {
           type: "linear",
-          title: { display: true, text: `${yParam}${yUnit}`, color: "#8A9BA8" },
-          ticks: { color: "#8A9BA8" },
-          grid: { color: "rgba(255, 255, 255, 0.08)" }
+          title: { display: true, text: `${yParam}${yUnit}`, color: chartColors.muted },
+          ticks: { color: chartColors.muted },
+          grid: { color: chartColors.grid }
         }
       };
 
@@ -1435,16 +1855,16 @@ async function loadParameterChart() {
         datasets: [{
           label: paramName,
           data: readings.map(reading => reading.value),
-          borderColor: "#00E5FF",
-          backgroundColor: "rgba(0, 229, 255, 0.12)",
+          borderColor: chartColors.safe,
+          backgroundColor: chartColors.safeFill,
           borderWidth: 2,
           tension: 0.3,
           fill: true
         }]
       };
       scales = {
-        x: { ticks: { color: "#8A9BA8" }, grid: { color: "rgba(255, 255, 255, 0.08)" } },
-        y: { ticks: { color: "#8A9BA8" }, grid: { color: "rgba(255, 255, 255, 0.08)" } }
+        x: { ticks: { color: chartColors.muted }, grid: { color: chartColors.grid } },
+        y: { ticks: { color: chartColors.muted }, grid: { color: chartColors.grid } }
       };
 
       if (readings.length === 0) {
@@ -1461,7 +1881,7 @@ async function loadParameterChart() {
         maintainAspectRatio: false,
         scales,
         plugins: {
-          legend: { labels: { color: "#F1F5F9" } }
+          legend: { labels: { color: chartColors.ink } }
         }
       }
     });
