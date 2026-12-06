@@ -728,7 +728,6 @@
 
   <!-- Admin Register Form -->
   <form id="register-form" onsubmit="handleAdminRegister(event)" class="hidden space-y-4">
-    <p class="text-xs text-slate-400">This setup is available only while no account exists. After the first admin is created, new users must be invited by an administrator.</p>
     <div>
       <label for="reg-username" class="block text-xs font-semibold uppercase text-slate-400 mb-1">Admin Username</label>
       <input type="text" id="reg-username" required placeholder="e.g. ramos_admin"
@@ -1212,6 +1211,7 @@
   <div class="device-management-grid grid grid-cols-1 lg:grid-cols-2 gap-6">
   <div class="pair-device-card bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-4">
   <h3 class="font-bold text-white">Add device</h3>
+  <p class="text-sm text-slate-400">A device can be paired with one admin at a time. Once an admin has paired with a device, no other admin can pair with it until it is unpaired.</p>
   <form id="device-pair-form" onsubmit="handlePairDevice(event)" class="space-y-3">
   <div>
   <label for="pair-device-id" class="block text-xs font-semibold uppercase text-slate-400 mb-1">Device ID</label>

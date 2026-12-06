@@ -3808,6 +3808,37 @@ body {
   }
 }
 
+#auth-screen .auth-card input[class] {
+  color: #FFF8E7 !important;
+  background-color: #221A5E !important;
+  -webkit-text-fill-color: #FFF8E7;
+  caret-color: #C8FF2E;
+}
+
+#auth-screen .auth-card input::placeholder {
+  color: #B9B2F0 !important;
+  -webkit-text-fill-color: #B9B2F0;
+  opacity: 1;
+}
+
+#auth-screen .auth-card input:-webkit-autofill,
+#auth-screen .auth-card input:-webkit-autofill:hover,
+#auth-screen .auth-card input:-webkit-autofill:focus,
+#auth-screen .auth-card input:-webkit-autofill:active {
+  -webkit-text-fill-color: #FFF8E7;
+  -webkit-box-shadow: 0 0 0 1000px #221A5E inset;
+  caret-color: #C8FF2E;
+}
+
+#auth-screen .pond-scene-reading {
+  color: #FFF8E7 !important;
+  background: #2A2070 !important;
+}
+
+#auth-screen .pond-scene-reading * {
+  color: #FFF8E7 !important;
+}
+
 #dashboard-screen > aside,
 #dashboard-screen main {
   background-image:

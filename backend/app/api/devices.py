@@ -78,6 +78,14 @@ def _admin_can_manage_device(db: Session, admin: User, device: Device) -> bool:
     ).first() is not None
 
 
+def _device_pairing_owner_admin_id(db: Session, device: Device) -> int:
+    paired_admin_id = db.query(User.id).filter(
+        User.id == device.paired_by,
+        User.role == "admin",
+    ).scalar()
+    return paired_admin_id if paired_admin_id is not None else device.created_by
+
+
 def _device_result(device: Device, db: Session) -> dict:
     return {
         "device_id": device.device_id,
@@ -171,6 +179,11 @@ def list_devices(
                 current_user.role == "admin"
                 and _admin_can_manage_device(db, current_user, device)
             ),
+            "can_unpair_device": (
+                current_user.role == "admin"
+                and device.status == "paired"
+                and _device_pairing_owner_admin_id(db, device) == current_user.id
+            ),
         }
         for device in devices
     ]
@@ -194,21 +207,21 @@ def get_device_status(
 def pair_device(
     payload: DevicePairRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    admin: User = Depends(require_admin),
 ):
     pond = db.query(Pond).filter(Pond.id == payload.pond_id).first()
-    if pond is None or not _user_can_manage_pond(db, current_user, pond):
+    if pond is None or not _user_can_manage_pond(db, admin, pond):
         raise HTTPException(status_code=404, detail="Pond not found or unavailable.")
 
     now = datetime.now(timezone.utc)
     window_start = now - PAIRING_WINDOW
-    db.query(User.id).filter(User.id == current_user.id).with_for_update().first()
+    db.query(User.id).filter(User.id == admin.id).with_for_update().first()
     db.query(PairingAttempt).filter(
-        PairingAttempt.user_id == current_user.id,
+        PairingAttempt.user_id == admin.id,
         PairingAttempt.attempted_at < now - timedelta(days=1),
     ).delete(synchronize_session=False)
     recent_attempts = db.query(PairingAttempt).filter(
-        PairingAttempt.user_id == current_user.id,
+        PairingAttempt.user_id == admin.id,
         PairingAttempt.attempted_at >= window_start,
     ).count()
     if recent_attempts >= PAIRING_ATTEMPT_LIMIT:
@@ -220,14 +233,20 @@ def pair_device(
     device_id = payload.device_id.strip().upper()
     device = db.query(Device).filter(Device.device_id == device_id).with_for_update().first()
     if device is None:
-        db.add(PairingAttempt(user_id=current_user.id, attempted_at=now))
+        db.add(PairingAttempt(user_id=admin.id, attempted_at=now))
         db.commit()
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Device ID not found.",
         )
     if device.status == "paired":
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Device is already paired.")
+        detail = (
+            "Device is already paired to another admin. The admin who paired it must "
+            "unpair it before it can be paired again."
+            if device.paired_by is not None and device.paired_by != admin.id
+            else "Device is already paired. Unpair it before pairing it again."
+        )
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
     if device.status == "revoked":
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid device ID or pairing code.")
 
@@ -237,7 +256,7 @@ def pair_device(
         and hmac.compare_digest(submitted_code_hash, device.pairing_code_hash)
     )
     if not valid_code:
-        db.add(PairingAttempt(user_id=current_user.id, attempted_at=now))
+        db.add(PairingAttempt(user_id=admin.id, attempted_at=now))
         db.commit()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Wrong pairing code.")
 
@@ -249,7 +268,7 @@ def pair_device(
         Device.status: "paired",
         Device.pond_id: pond.id,
         Device.farm_id: pond.farm_id,
-        Device.paired_by: current_user.id,
+        Device.paired_by: admin.id,
         Device.paired_at: now,
         Device.pairing_code_hash: None,
     }, synchronize_session=False)
@@ -275,14 +294,16 @@ def unpair_device(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Paired device not found.")
 
     pond = db.query(Pond).filter(Pond.id == device.pond_id).first()
-    admin_can_manage = current_user.role == "admin" and (
-        device.created_by == current_user.id
-        or (pond is not None and _admin_owns_farm(db, current_user, pond.farm_id))
-    )
-    if pond is None or (
-        not admin_can_manage and not _user_can_manage_pond(db, current_user, pond)
-    ):
+    if pond is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Paired device not found.")
+    if (
+        current_user.role != "admin"
+        or _device_pairing_owner_admin_id(db, device) != current_user.id
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the admin who paired this device can unpair it.",
+        )
 
     device.status = "unpaired"
     device.pond_id = None

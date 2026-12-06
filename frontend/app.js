@@ -362,6 +362,7 @@ async function loadCurrentUser() {
   // Role-based navigation visibility
   const isAdmin = currentUser.role === "admin";
   document.getElementById("nav-admin-ponds").style.display = "block";
+  document.querySelector(".pair-device-card").classList.toggle("hidden", !isAdmin);
   document.getElementById("nav-admin-staff").style.display = isAdmin ? "block" : "none";
   document.getElementById("nav-admin-security").style.display = isAdmin ? "block" : "none";
   document.getElementById("admin-device-panel").classList.toggle("hidden", !isAdmin);
@@ -1022,7 +1023,7 @@ async function fetchDevices() {
       appendPairingCodeToDeviceCard(card, visiblePairingCode);
     }
 
-    if (device.pairing_status === "paired") {
+    if (device.pairing_status === "paired" && device.can_unpair_device) {
       const removeButton = document.createElement("button");
       removeButton.type = "button";
       removeButton.className = "mt-3 rounded border border-red-500/30 px-3 py-1 text-xs font-semibold text-red-300 hover:bg-red-500/10";

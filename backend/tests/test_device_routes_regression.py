@@ -18,6 +18,7 @@ from app.api.devices import (
     list_devices,
     pair_device,
     router,
+    unpair_device,
 )
 from app.api.monitoring import (
     HardwarePayload,
@@ -371,6 +372,52 @@ class DeviceRoutesRegressionTests(unittest.TestCase):
             with self.assertRaises(HTTPException) as error:
                 pair_device(payload, db, admin)
             self.assertEqual(error.exception.status_code, 429)
+
+    def test_only_pairing_admin_can_unpair_and_repair_device(self):
+        owner = SimpleNamespace(id=self.admin_id, role="admin", farm_id=self.farm_id)
+        with Session(self.engine) as db:
+            other_admin = User(
+                username="other_farm_admin",
+                hashed_password="hash",
+                role="admin",
+                farm_id=self.farm_id,
+            )
+            db.add(other_admin)
+            db.flush()
+            payload = DevicePairRequest(
+                device_id="RAIN-975C92",
+                pairing_code=issue_pairing_code("RAIN-975C92", db, owner)["pairing_code"],
+                pond_id=self.pond_id,
+            )
+            pair_device(payload, db, owner)
+
+            with self.assertRaises(HTTPException) as pair_error:
+                pair_device(payload, db, other_admin)
+            self.assertEqual(pair_error.exception.status_code, 409)
+            self.assertIn("already paired to another admin", pair_error.exception.detail)
+
+            owner_devices = list_devices(db, owner)
+            other_admin_devices = list_devices(db, other_admin)
+            self.assertTrue(owner_devices[0]["can_unpair_device"])
+            self.assertFalse(other_admin_devices[0]["can_unpair_device"])
+
+            with self.assertRaises(HTTPException) as unpair_error:
+                unpair_device("RAIN-975C92", db, other_admin)
+            self.assertEqual(unpair_error.exception.status_code, 403)
+
+            unpair_device("RAIN-975C92", db, owner)
+            next_code = issue_pairing_code("RAIN-975C92", db, owner)["pairing_code"]
+            paired = pair_device(
+                DevicePairRequest(
+                    device_id="RAIN-975C92",
+                    pairing_code=next_code,
+                    pond_id=self.pond_id,
+                ),
+                db,
+                other_admin,
+            )
+            self.assertEqual(paired["pairing_status"], "paired")
+            self.assertEqual(db.get(Device, "RAIN-975C92").paired_by, other_admin.id)
 
     def test_pairing_code_route_has_expected_path_and_method(self):
         matching_routes = [
