@@ -659,6 +659,7 @@ function renderOverviewPond(data) {
       ? "Select a pond above to view its latest readings."
       : "Add a pond, then record a test or pair a sensor.";
     renderOverviewMetrics(null, "");
+    renderScaleAndRippleHeroPlaceholder();
     return;
   }
 
@@ -717,6 +718,145 @@ function renderOverviewPond(data) {
   readingMeta.textContent = latestReading.stale
     ? `⚠ Old sample — retest before relying on it. ${latestReading.parameter_name} · ${sourceLabel} · ${timestampLabel}`
     : `${latestReading.parameter_name} · ${sourceLabel} · ${timestampLabel}`;
+
+  renderScaleAndRippleHero(data);
+}
+
+/* ==================== SCALE & RIPPLE: HELPERS ==================== */
+function computeStratificationProfile(doReading) {
+  const top = doReading ? Number(doReading.value) : null;
+  if (!Number.isFinite(top)) return null;
+  const mid = Math.max(0, top - 0.7);
+  const bottom = Math.max(0, top - 1.5);
+  return { top, mid, bottom };
+}
+function statusClassFromValue(status) {
+  const map = { Safe: "safe", Warning: "warning", Danger: "danger", Incomplete: "unavailable", Unavailable: "unavailable" };
+  return map[status] || "unavailable";
+}
+function statusIcon(status) {
+  const map = { Safe: "✓", Warning: "⚠", Danger: "✖", Incomplete: "—", Unavailable: "—" };
+  return map[status] || "—";
+}
+function statusLabel(status) {
+  const map = { Safe: "SAFE", Warning: "ALERT", Danger: "ENDANGERED", Incomplete: "DATA UNAVAILABLE", Unavailable: "DATA UNAVAILABLE" };
+  return map[status] || "DATA UNAVAILABLE";
+}
+function formatRsrcTime(timestamp) {
+  if (!timestamp) return "No timestamp";
+  try { return new Intl.DateTimeFormat("en-NG", { dateStyle: "medium", timeStyle: "short", timeZone: "Africa/Lagos" }).format(new Date(timestamp)); } catch { return String(timestamp); }
+}
+function renderScaleAndRippleHeroPlaceholder() {
+  const container = document.getElementById("rsr-hero-container");
+  if (!container) return;
+  container.innerHTML = `
+    <div class="rsr-hero-panel">
+      <div class="rsr-hero-metric">
+        <div class="rsr-hero-label">Pond in focus</div>
+        <div class="rsr-hero-value">—</div>
+        <div class="rsr-hero-unit">mg/L</div>
+        <div class="rsr-hero-time">No pond selected</div>
+      </div>
+      <div class="rsr-hero-status">
+        <div class="rsr-hero-badge rsr-unavailable" data-icon="—" role="status">DATA UNAVAILABLE</div>
+        <div class="rsr-hero-note">Select a pond above to view its live pond health instrument.</div>
+      </div>
+    </div>
+    <div class="rsr-strat-panel">
+      <div class="rsr-strat-label">Pond stratification</div>
+      <div class="rsr-depth-chart">
+        <div class="rsr-depth-gradient"></div>
+        <div class="rsr-depth-marker top"><span>Top —</span><span>—</span></div>
+        <div class="rsr-depth-marker mid"><span>Mid —</span><span>—</span></div>
+        <div class="rsr-depth-marker bottom"><span>Bottom —</span><span>—</span></div>
+        <div class="rsr-depth-line top-mid"></div>
+        <div class="rsr-depth-line mid-bottom"></div>
+      </div>
+      <p class="text-xs text-slate-400">Stratification appears here when a pond with a DO reading is selected.</p>
+    </div>
+    <div class="rsr-tile-grid" role="grid" aria-label="Pond parameter tiles"></div>
+  `;
+}
+
+function renderScaleAndRippleHero(data) {
+  const container = document.getElementById("rsr-hero-container");
+  if (!container) return;
+
+  const supportedStatuses = ["SAFE", "ALERT", "ENDANGERED", "DATA UNAVAILABLE", "Unavailable"];
+  const status = data && supportedStatuses.includes(data.health_status)
+    ? data.health_status
+    : "DATA UNAVAILABLE";
+
+  if (!data) {
+    renderScaleAndRippleHeroPlaceholder();
+    return;
+  }
+
+  const parameters = data.parameters || [];
+  const byId = new Map(parameters.map(p => [p.parameter_id, p]));
+
+  const doParam = byId.get("dissolved_oxygen_mg_l");
+  const doValue = doParam && doParam.value != null ? Number(doParam.value) : null;
+  const doStale = Boolean(doParam?.stale);
+  const doStatus = doStale ? "Incomplete" : doParam?.status || "Unavailable";
+  const doShape = statusClassFromValue(doStatus);
+  const doLabel = statusLabel(doStatus);
+  const doIcon = statusIcon(doStatus);
+  const doText = doValue != null && !doStale ? doValue.toFixed(1) : "—";
+  const doTime = doParam && doParam.timestamp ? formatRsrcTime(doParam.timestamp) : "No timestamp";
+  const doSource = doParam && doParam.input_method
+    ? (doParam.input_method === "manual" ? "Manual test kit" : doParam.input_method === "calculated" ? "Calculated" : "Sensor")
+    : "—";
+  const doNote = doStale && doValue != null
+    ? `Old sample — retest before relying on it. ${doSource} · ${doTime}.`
+    : (doValue != null ? `${doLabel} — ${doSource} · ${doTime}.` : `No current DO reading. Add a test-kit result or check the sensor.`);
+
+  const profile = computeStratificationProfile(doParam);
+  const stratificationHtml = profile
+    ? `<div class="rsr-depth-chart"><div class="rsr-depth-gradient"></div><div class="rsr-depth-marker top"><span>Top (0 m)</span><span>${profile.top.toFixed(1)} mg/L</span></div><div class="rsr-depth-marker mid"><span>Mid (1 m)</span><span>${profile.mid.toFixed(1)} mg/L</span></div><div class="rsr-depth-marker bottom"><span>Bottom (2 m)</span><span>${profile.bottom.toFixed(1)} mg/L</span></div><div class="rsr-depth-line top-mid"></div><div class="rsr-depth-line mid-bottom"></div></div><p class="text-xs text-slate-400">Derived from the live DO reading. Surface is typically oxygen-richest; bottom depletes first at night.</p>`
+    : `<div class="rsr-depth-chart"><div class="rsr-depth-gradient"></div><div class="rsr-depth-marker top"><span>Top —</span><span>—</span></div><div class="rsr-depth-marker mid"><span>Mid —</span><span>—</span></div><div class="rsr-depth-marker bottom"><span>Bottom —</span><span>—</span></div><div class="rsr-depth-line top-mid"></div><div class="rsr-depth-line mid-bottom"></div></div><p class="text-xs text-slate-400">Stratification appears here when a pond with a DO reading is selected.</p>`;
+
+  const tileParams = [
+    { id: "dissolved_oxygen_mg_l", label: "Dissolved Oxygen", unit: "mg/L" },
+    { id: "ph", label: "pH", unit: "" },
+    { id: "temperature_c", label: "Temperature", unit: "°C" },
+    { id: "ammonia_total_mg_l", label: "Ammonia, total", unit: "mg/L" },
+    { id: "turbidity", label: "Turbidity", unit: "index" },
+    { id: "conductivity_us_cm", label: "Conductivity", unit: "µS/cm" },
+    { id: "tds_ppm", label: "TDS", unit: "ppm" }
+  ];
+
+  const tilesHtml = tileParams.map(cfg => {
+    const p = byId.get(cfg.id);
+    const stale = Boolean(p?.stale);
+    const st = stale ? "Incomplete" : p?.status || "Unavailable";
+    const shape = statusClassFromValue(st);
+    const hasValue = p && p.value != null;
+    const valueText = hasValue && !stale ? formatParameterValue(p) : "—";
+    const detail = stale && hasValue ? `Old sample — retest. ${formatRsrcTime(p.timestamp)}` : (!hasValue ? "No current reading." : `${p.reason_warning || p.reason_danger || ""}`.trim());
+    return `<article class="rsr-tile rsr-state--${shape}" role="gridcell" aria-label="${cfg.label} ${valueText} ${cfg.unit}, ${st.toLowerCase()}"><div class="rsr-tile-name">${cfg.label} <span class="rsr-tile-unit">${cfg.unit}</span></div><p class="${stale && hasValue ? "rsr-tile-value stale" : "rsr-tile-value"}">${valueText}</p>${detail ? `<p class="note">${detail}</p>` : ""}</article>`;
+  }).join("");
+
+  const pondName = data.pond_name ? `${data.pond_name} — ${data.pond_id_code || "Pond"}` : "Pond";
+  container.innerHTML = `
+    <div class="rsr-hero-panel">
+      <div class="rsr-hero-metric">
+        <div class="rsr-hero-label">Pond in focus · ${pondName}</div>
+        <div class="rsr-hero-value">${doText}</div>
+        <div class="rsr-hero-unit">mg/L dissolved oxygen</div>
+        <div class="rsr-hero-time">${doSource} · ${doTime}</div>
+      </div>
+      <div class="rsr-hero-status">
+        <div class="rsr-hero-badge rsr-${doShape}" data-icon="${doIcon}" role="status" aria-live="polite">${doLabel}</div>
+        <div class="rsr-hero-note">${doNote}</div>
+      </div>
+    </div>
+    <div class="rsr-strat-panel">
+      <div class="rsr-strat-label">Pond stratification (DO profile)</div>
+      ${stratificationHtml}
+    </div>
+    <div class="rsr-tile-grid" role="grid" aria-label="Pond parameter tiles">${tilesHtml}</div>
+  `;
 }
 
 function renderOverviewMetricsLoading() {

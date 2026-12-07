@@ -959,6 +959,25 @@
   </div>
   </section>
 
+  <!-- ==================== SCALE & RIPPLE HERO PANEL ====================
+       Living Pond Instrument: big DO hero metric + status badge +
+       water-column stratification chart (derived from live DO reading). -->
+  <section id="sec-scale-ripple-hero" class="space-y-6">
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div>
+        <h2 class="text-2xl font-bold text-white">Scale &amp; Ripple — Pond Health Instrument</h2>
+        <p class="text-sm text-slate-400">Dissolved oxygen is the hero metric. Stratification is derived from the live DO reading.</p>
+      </div>
+      <button onclick="refreshAllData()" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-sm font-medium rounded-lg border border-slate-700">
+        Refresh Readings
+      </button>
+    </div>
+
+    <div id="rsr-hero-container" class="grid gap-6">
+      <!-- populated by renderScaleAndRippleHero() -->
+    </div>
+  </section>
+
   <section class="pond-readings-section" aria-labelledby="pond-readings-title">
   <div class="pond-readings-heading">
   <div>
