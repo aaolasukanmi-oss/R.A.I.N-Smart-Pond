@@ -7,6 +7,7 @@ let userPonds = [];
 let fishSpecies = [];
 let speciesLimitsCache = {};
 let wqChartInstance = null;
+let chartRefreshTimer = null;
 let statusRefreshTimer = null;
 let deviceStatusLookupSequence = 0;
 let cachedPairDeviceStatus = null;
@@ -1877,12 +1878,41 @@ function updateChartMode() {
 }
 
 async function fetchParameterHistory(pondId, parameterName, timeframe) {
+  const minutesByTimeframe = { "15m": 15, "30m": 30, "1h": 60, "6h": 360 };
+  const query = new URLSearchParams({ parameter_name: parameterName });
+  if (minutesByTimeframe[timeframe]) {
+    query.set("minutes", String(minutesByTimeframe[timeframe]));
+  } else {
+    query.set("timeframe", timeframe);
+  }
   const res = await fetch(
-    `${API_BASE}/api/monitoring/pond/${pondId}/history?parameter_name=${encodeURIComponent(parameterName)}&timeframe=${timeframe}`,
+    `${API_BASE}/api/monitoring/pond/${pondId}/history?${query}`,
     { headers: { Authorization: `Bearer ${authToken}` } }
   );
   if (!res.ok) throw new Error(`Unable to load ${parameterName} readings.`);
   return res.json();
+}
+
+function downsampleReadings(readings, maxPoints = 500) {
+  if (readings.length <= maxPoints) return readings;
+
+  const bucketSize = Math.ceil(readings.length / maxPoints);
+  const sampled = [];
+  for (let start = 0; start < readings.length; start += bucketSize) {
+    const bucket = readings.slice(start, start + bucketSize);
+    let valueTotal = 0;
+    let timestampTotal = 0;
+    for (const reading of bucket) {
+      valueTotal += reading.value;
+      timestampTotal += new Date(reading.timestamp).getTime();
+    }
+    sampled.push({
+      ...bucket[0],
+      value: valueTotal / bucket.length,
+      timestamp: new Date(timestampTotal / bucket.length).toISOString()
+    });
+  }
+  return sampled;
 }
 
 function pairParameterReadings(xReadings, yReadings, maxDifferenceMs = 5 * 60 * 1000) {
@@ -1919,6 +1949,10 @@ function pairParameterReadings(xReadings, yReadings, maxDifferenceMs = 5 * 60 * 
 }
 
 async function loadParameterChart() {
+  if (chartRefreshTimer !== null) {
+    clearTimeout(chartRefreshTimer);
+    chartRefreshTimer = null;
+  }
   const pondId = document.getElementById("monitor-pond-select").value;
   const emptyMessage = document.getElementById("chart-empty-message");
   if (!pondId) {
@@ -1939,12 +1973,12 @@ async function loadParameterChart() {
     grid: chartTheme.getPropertyValue("--rsr-grid").trim() || "rgba(255, 248, 231, 0.12)"
   };
   if (wqChartInstance) wqChartInstance.destroy();
+  const isComparison = document.getElementById("chart-mode-select").value === "comparison";
+  const timeframe = isComparison
+    ? document.getElementById("chart-comparison-timeframe-select").value
+    : document.getElementById("chart-timeframe-select").value;
 
   try {
-    const isComparison = document.getElementById("chart-mode-select").value === "comparison";
-    const timeframe = isComparison
-      ? document.getElementById("chart-comparison-timeframe-select").value
-      : document.getElementById("chart-timeframe-select").value;
     let chartType = "line";
     let chartData;
     let scales;
@@ -1956,7 +1990,10 @@ async function loadParameterChart() {
         fetchParameterHistory(pondId, xParam, timeframe),
         fetchParameterHistory(pondId, yParam, timeframe)
       ]);
-      const points = pairParameterReadings(xReadings, yReadings);
+      const points = pairParameterReadings(
+        downsampleReadings(xReadings),
+        downsampleReadings(yReadings)
+      );
       const xUnit = xReadings.length > 0 ? ` (${xReadings[0].unit})` : "";
       const yUnit = yReadings.length > 0 ? ` (${yReadings[0].unit})` : "";
       chartType = "scatter";
@@ -1991,11 +2028,15 @@ async function loadParameterChart() {
     } else {
       const paramName = document.getElementById("chart-param-select").value;
       const readings = await fetchParameterHistory(pondId, paramName, timeframe);
+      const chartReadings = downsampleReadings(readings);
+      const timeLabelOptions = ["15m", "30m", "1h"].includes(timeframe)
+        ? { hour: "2-digit", minute: "2-digit", second: "2-digit" }
+        : { hour: "2-digit", minute: "2-digit" };
       chartData = {
-        labels: readings.map(reading => new Date(reading.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })),
+        labels: chartReadings.map(reading => new Date(reading.timestamp).toLocaleTimeString([], timeLabelOptions)),
         datasets: [{
           label: paramName,
-          data: readings.map(reading => reading.value),
+          data: chartReadings.map(reading => reading.value),
           borderColor: chartColors.safe,
           backgroundColor: chartColors.safeFill,
           borderWidth: 2,
@@ -2029,6 +2070,13 @@ async function loadParameterChart() {
   } catch (err) {
     emptyMessage.textContent = `Unable to load chart data: ${err.message}`;
     emptyMessage.classList.remove("hidden");
+  } finally {
+    if (["15m", "30m", "1h"].includes(timeframe)) {
+      chartRefreshTimer = setTimeout(() => {
+        chartRefreshTimer = null;
+        loadParameterChart();
+      }, 20000);
+    }
   }
 }
 

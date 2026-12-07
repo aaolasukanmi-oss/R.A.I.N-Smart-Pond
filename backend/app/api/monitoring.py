@@ -359,14 +359,17 @@ def get_parameter_history(
     start_date: Optional[datetime] = None,
     end_date: Optional[datetime] = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
+    minutes: Optional[int] = Query(None, ge=1, le=43200),
 ):
     pond = db.query(Pond).filter(Pond.id == pond_id).first()
     if pond is None or not _can_access_pond(db, current_user, pond):
         raise HTTPException(status_code=404, detail="Pond not found.")
 
     now = datetime.now(timezone.utc)
-    if timeframe == "24h":
+    if minutes is not None:
+        since = now - timedelta(minutes=minutes)
+    elif timeframe == "24h":
         since = now - timedelta(hours=24)
     elif timeframe == "7d":
         since = now - timedelta(days=7)

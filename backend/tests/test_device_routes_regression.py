@@ -4,7 +4,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import Session
@@ -22,6 +22,7 @@ from app.api.devices import (
 )
 from app.api.monitoring import (
     HardwarePayload,
+    get_parameter_history,
     get_my_notifications,
     get_pond_latest_status,
     get_security_events,
@@ -32,6 +33,7 @@ from app.core.database import Base
 from app.core.security import require_admin
 from app.core.schema_upgrade import upgrade_sqlite_schema
 from app.models.devices import Device, DeviceReading
+from app.models.monitoring import SensorReading
 from app.models.pond import Farm, MonitoringSystem, Pond
 from app.models.security_event import SecurityEvent
 from app.models.user import User
@@ -448,3 +450,55 @@ class DeviceRoutesRegressionTests(unittest.TestCase):
                     SimpleNamespace(id=other_admin_id, role="admin", farm_id=other_farm.id),
                 )
         self.assertEqual(raised.exception.status_code, 404)
+
+    def test_history_minutes_parameter_filters_and_enforces_bounds(self):
+        now = datetime.now(timezone.utc)
+        with Session(self.engine) as db:
+            db.add_all([
+                SensorReading(
+                    pond_id=self.pond_id,
+                    parameter_name="Temperature",
+                    value=28,
+                    unit="°C",
+                    timestamp=now - timedelta(minutes=10),
+                    is_demo=False,
+                ),
+                SensorReading(
+                    pond_id=self.pond_id,
+                    parameter_name="Temperature",
+                    value=27,
+                    unit="°C",
+                    timestamp=now - timedelta(minutes=20),
+                    is_demo=False,
+                ),
+            ])
+            db.commit()
+            readings = get_parameter_history(
+                self.pond_id,
+                "Temperature",
+                "24h",
+                None,
+                None,
+                db,
+                SimpleNamespace(role="admin", farm_id=self.farm_id),
+                minutes=15,
+            )
+            self.assertEqual([reading.value for reading in readings], [28])
+
+        history_route = next(
+            route for route in monitoring_router.routes
+            if route.path == "/api/monitoring/pond/{pond_id}/history"
+        )
+        app = FastAPI()
+        app.include_router(monitoring_router)
+        minutes_schema = next(
+            parameter["schema"]
+            for parameter in app.openapi()["paths"][history_route.path]["get"]["parameters"]
+            if parameter["name"] == "minutes"
+        )
+        integer_schema = next(
+            schema for schema in minutes_schema["anyOf"]
+            if schema.get("type") == "integer"
+        )
+        self.assertEqual(integer_schema["minimum"], 1)
+        self.assertEqual(integer_schema["maximum"], 43200)
