@@ -249,9 +249,6 @@
   }
 }
 
-@media (max-width: 640px) {
-  #auth-screen.auth-screen {
-}
 
 #dashboard-screen > aside {
   background: #061826 !important;
@@ -3730,4 +3727,3 @@ body {
 .rsr-hero-time {
   margin-top: 10px; font-size: 0.72rem; color: var(--rsr-muted); line-height: 1.5;
 }
-
