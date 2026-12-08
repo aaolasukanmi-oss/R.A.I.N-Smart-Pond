@@ -13,31 +13,31 @@
   <style>
     :root {
       color-scheme: dark;
-      --pond-ink: #FFF8E7;
-      --pond-primary: #FFF8E7;
-      --pond-teal: #C8FF2E;
-      --pond-lime: #C8FF2E;
-      --pond-mist: #1A1450;
-      --pond-surface: #2A2070;
-      --pond-line: #514890;
-      --pond-muted: #B9B2F0;
-      --pond-safe: #C8FF2E;
-      --pond-watch: #FFB13B;
-      --pond-critical: #FF4F9A;
-      --rsr-ground: #1A1450;
-      --rsr-plate: #2A2070;
-      --rsr-track: #221A5E;
-      --rsr-ink: #FFF8E7;
-      --rsr-muted: #B9B2F0;
-      --rsr-safe: #C8FF2E;
-      --rsr-safe-fill: rgba(200, 255, 46, 0.12);
-      --rsr-warn: #FFB13B;
-      --rsr-danger: #FF4F9A;
-      --rsr-warn-band: rgba(255, 177, 59, 0.45);
+      --pond-ink: var(--text-primary);
+      --pond-primary: var(--text-primary);
+      --pond-teal: var(--status-safe);
+      --pond-lime: var(--status-safe);
+      --pond-mist: var(--bg-canvas);
+      --pond-surface: var(--bg-surface);
+      --pond-line: var(--border-subtle);
+      --pond-muted: var(--text-muted);
+      --pond-safe: var(--status-safe);
+      --pond-watch: var(--status-warn);
+      --pond-critical: var(--status-critical);
+      --rsr-ground: var(--bg-canvas);
+      --rsr-plate: var(--bg-surface);
+      --rsr-track: var(--bg-elevated);
+      --rsr-ink: var(--text-primary);
+      --rsr-muted: var(--text-muted);
+      --rsr-safe: var(--status-safe);
+      --rsr-safe-fill: rgba(16, 185, 129, 0.12);
+      --rsr-warn: var(--status-warn);
+      --rsr-danger: var(--status-critical);
+      --rsr-warn-band: rgba(245, 158, 11, 0.45);
       --rsr-ripple: 26px;
-      --rsr-ripple-line: rgba(255, 248, 231, 0.12);
-      --rsr-ripple-line-2: rgba(200, 255, 46, 0.11);
-      --rsr-grid: rgba(255, 248, 231, 0.12);
+      --rsr-ripple-line: rgba(241, 245, 249, 0.12);
+      --rsr-ripple-line-2: rgba(16, 185, 129, 0.11);
+      --rsr-grid: rgba(241, 245, 249, 0.12);
       --rsr-radius: 28px;
       --rsr-pill: 999px;
       --rsr-font-display: "Unbounded", system-ui, sans-serif;
@@ -63,7 +63,7 @@
     }
 
     :focus-visible {
-      outline: 3px solid #C8FF2E;
+      outline: 3px solid var(--status-safe);
       outline-offset: 3px;
     }
 
@@ -72,7 +72,7 @@
       padding: 0 6vw;
       overflow: hidden;
       background:
-        radial-gradient(ellipse at 14% 82%, rgba(208, 232, 122, 0.18), transparent 34%),
+        radial-gradient(ellipse at 14% 82%, rgba(56, 189, 248, 0.18), transparent 34%),
         linear-gradient(135deg, #f4f7f2 0%, #e8f0eb 100%);
     }
 
@@ -86,7 +86,7 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      border-bottom: 1px solid rgba(16, 59, 59, 0.12);
+      border-bottom: 1px solid var(--border-subtle);
     }
 
     .brand-lockup {
@@ -139,7 +139,7 @@
       width: 22px;
       height: 2px;
       content: "";
-      background: #89a940;
+      background: #38BDF8;
     }
 
     .landing-copy h1 {
@@ -168,7 +168,7 @@
 
     .landing-features div {
       padding-left: 12px;
-      border-left: 2px solid #bfd47b;
+      border-left: 2px solid #38BDF8;
     }
 
     .landing-features strong {
@@ -211,10 +211,10 @@
       min-height: 210px;
       margin-top: 38px;
       overflow: hidden;
-      background: linear-gradient(135deg, #103b3b, #2b7773);
-      border: 1px solid rgba(16, 59, 59, 0.15);
+      background: linear-gradient(135deg, var(--bg-surface), var(--bg-surface));
+      border: 1px solid var(--border-subtle);
       border-radius: 20px;
-      box-shadow: 0 22px 50px rgba(16, 59, 59, 0.13);
+      box-shadow: 0 22px 50px rgba(8, 19, 30, 0.13);
     }
 
     .pond-scene::before, .pond-scene::after {
@@ -224,9 +224,9 @@
       width: 82%;
       aspect-ratio: 1;
       content: "";
-      border: 1px solid rgba(208, 232, 122, 0.28);
+      border: 1px solid rgba(56, 189, 248, 0.28);
       border-radius: 50%;
-      box-shadow: 0 0 0 22px rgba(208, 232, 122, 0.06), 0 0 0 46px rgba(208, 232, 122, 0.05);
+      box-shadow: 0 0 0 22px rgba(56, 189, 248, 0.06), 0 0 0 46px rgba(56, 189, 248, 0.05);
     }
 
     .pond-scene::after {
@@ -254,8 +254,8 @@
       bottom: 20px;
       padding: 12px 15px;
       color: var(--pond-primary);
-      background: #fff;
-      border: 1px solid rgba(255,255,255,0.6);
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
       border-radius: 12px;
       box-shadow: 0 10px 24px rgba(4, 28, 29, 0.2);
     }
@@ -288,7 +288,7 @@
       left: 43%;
       width: 2px;
       height: 128px;
-      background: linear-gradient(#d0e87a 0 72%, rgba(208,232,122,0.15) 72%);
+      background: linear-gradient(#7DD3FC 0 72%, rgba(56, 189, 248,0.15) 72%);
       transform: rotate(12deg);
     }
 
@@ -299,7 +299,7 @@
       width: 10px;
       height: 20px;
       content: "";
-      background: #d0e87a;
+      background: #7DD3FC;
       border-radius: 3px;
     }
 
@@ -307,7 +307,7 @@
       position: absolute;
       top: 23px;
       right: 23px;
-      color: #e4f2b9;
+      color: #7DD3FC;
       font-size: 9px;
       font-weight: 700;
       letter-spacing: 0.12em;
@@ -322,7 +322,7 @@
       background: var(--pond-surface);
       border: 1px solid var(--pond-line);
       border-radius: 22px;
-      box-shadow: 0 24px 64px rgba(16, 59, 59, 0.11);
+      box-shadow: 0 24px 64px rgba(8, 19, 30, 0.11);
     }
 
     .auth-card h2 {
@@ -347,12 +347,12 @@
 
     #auth-screen input {
       color: var(--pond-ink) !important;
-      background: #f8faf7 !important;
+      background: var(--bg-elevated) !important;
       border-color: var(--pond-line) !important;
     }
 
     #auth-screen input::placeholder {
-      color: #879692 !important;
+      color: var(--text-body) !important;
     }
 
     #auth-screen label {
@@ -362,7 +362,7 @@
     #auth-screen button.bg-emerald-600 {
       color: #fff !important;
       background: var(--pond-primary) !important;
-      box-shadow: 0 8px 18px rgba(16, 59, 59, 0.16);
+      box-shadow: 0 8px 18px rgba(8, 19, 30, 0.16);
     }
 
     #auth-screen button.bg-emerald-600:hover {
@@ -386,7 +386,7 @@
       height: 100vh;
       align-self: flex-start;
       background: var(--pond-primary) !important;
-      border-color: rgba(255,255,255,0.12) !important;
+      border-color: var(--border-subtle) !important;
     }
 
     #dashboard-screen > aside .text-white {
@@ -411,8 +411,8 @@
       width: 31px;
       height: 31px;
       flex: 0 0 auto;
-      background: rgba(255,255,255,0.12);
-      border: 1px solid rgba(255,255,255,0.16);
+      background: rgba(56, 189, 248, 0.08);
+      border: 1px solid var(--border-subtle);
       border-radius: 9px 9px 9px 3px;
     }
 
@@ -434,7 +434,7 @@
 
     #dashboard-screen > aside .nav-btn:hover {
       color: #fff !important;
-      background: rgba(255,255,255,0.1) !important;
+      background: rgba(56, 189, 248, 0.08) !important;
     }
 
     #dashboard-screen > aside .nav-btn[class~="bg-emerald-600/15"] {
@@ -445,18 +445,18 @@
 
     #dashboard-screen > aside button.bg-slate-800 {
       color: #fff !important;
-      background: rgba(255,255,255,0.1) !important;
-      border: 1px solid rgba(255,255,255,0.18);
+      background: rgba(56, 189, 248, 0.08) !important;
+      border: 1px solid var(--border-subtle);
     }
 
     #dashboard-screen > aside button.bg-slate-800:hover {
       color: #fff !important;
-      background: rgba(255,255,255,0.18) !important;
+      background: rgba(56, 189, 248, 0.08) !important;
     }
 
     #dashboard-screen main {
       background:
-        radial-gradient(ellipse at 92% 0%, rgba(208,232,122,0.12), transparent 30%),
+        radial-gradient(ellipse at 92% 0%, rgba(56, 189, 248,0.12), transparent 30%),
         var(--pond-mist);
     }
 
@@ -465,11 +465,11 @@
     }
 
     #dashboard-screen main [class*="bg-slate-950"] {
-      background: #f6f8f5 !important;
+      background: var(--bg-elevated) !important;
     }
 
     #dashboard-screen main [class*="bg-slate-800"] {
-      background: #e8efeb !important;
+      background: var(--bg-elevated) !important;
     }
 
     #dashboard-screen main [class*="border-slate-"] {
@@ -515,12 +515,12 @@
     #dashboard-screen main input,
     #dashboard-screen main select {
       color: var(--pond-ink) !important;
-      background-color: #f8faf7 !important;
+      background-color: var(--bg-elevated) !important;
       border-color: var(--pond-line) !important;
     }
 
     #dashboard-screen main input::placeholder {
-      color: #879692 !important;
+      color: var(--text-body) !important;
     }
 
     #dashboard-screen main canvas {

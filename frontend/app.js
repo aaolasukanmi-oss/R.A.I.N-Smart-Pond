@@ -1966,11 +1966,11 @@ async function loadParameterChart() {
   const ctx = document.getElementById("wqChart").getContext("2d");
   const chartTheme = getComputedStyle(document.getElementById("dashboard-screen"));
   const chartColors = {
-    safe: chartTheme.getPropertyValue("--rsr-safe").trim() || "#C8FF2E",
-    safeFill: chartTheme.getPropertyValue("--rsr-safe-fill").trim() || "rgba(200, 255, 46, 0.12)",
-    ink: chartTheme.getPropertyValue("--rsr-ink").trim() || "#FFF8E7",
-    muted: chartTheme.getPropertyValue("--rsr-muted").trim() || "#B9B2F0",
-    grid: chartTheme.getPropertyValue("--rsr-grid").trim() || "rgba(255, 248, 231, 0.12)"
+    safe: chartTheme.getPropertyValue("--rsr-safe").trim() || "#10B981",
+    safeFill: chartTheme.getPropertyValue("--rsr-safe-fill").trim() || "rgba(16, 185, 129, 0.12)",
+    ink: chartTheme.getPropertyValue("--rsr-ink").trim() || "#F1F5F9",
+    muted: chartTheme.getPropertyValue("--rsr-muted").trim() || "#94A3B8",
+    grid: chartTheme.getPropertyValue("--rsr-grid").trim() || "rgba(56, 189, 248, 0.14)"
   };
   if (wqChartInstance) wqChartInstance.destroy();
   const isComparison = document.getElementById("chart-mode-select").value === "comparison";
