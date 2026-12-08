@@ -1,6 +1,18 @@
-from pydantic import BaseModel
 from datetime import datetime
-from typing import Optional
+from pydantic import BaseModel, Field
+from typing import Literal, Optional
+
+GrowthStage = Literal[
+    "hatchlings_swim_up_fry",
+    "fry",
+    "fingerlings",
+    "post_fingerlings",
+    "juveniles",
+    "post_juveniles_melange",
+    "table_size",
+    "jumbo_size",
+    "broodstock",
+]
 
 class MonitoringSystemCreate(BaseModel):
     system_id_code: str  # e.g., SYS-WQM-01
@@ -19,9 +31,31 @@ class MonitoringSystemResponse(BaseModel):
     class Config:
         from_attributes = True
 
+
+class PondStockingInput(BaseModel):
+    species_id: str
+    quantity: int = Field(gt=0, strict=True)
+    average_weight_g: float = Field(gt=0, strict=True, allow_inf_nan=False)
+    stocking_date: Optional[datetime] = None
+
+
+class PondStockingResponse(BaseModel):
+    id: int
+    species_id: str
+    species_name: str
+    quantity: int
+    average_weight_g: float
+    stocking_date: datetime
+
+    class Config:
+        from_attributes = True
+
+
 class PondCreate(BaseModel):
     pond_id_code: str  # e.g., POND-001
     name: str
+    growth_stage: GrowthStage = "fingerlings"
+    stocking: Optional[list[PondStockingInput]] = None
     species_id: Optional[str] = None
     fish_species: Optional[str] = None
     monitoring_system_id: Optional[int] = None
@@ -30,6 +64,8 @@ class PondCreate(BaseModel):
 
 class PondUpdate(BaseModel):
     name: Optional[str] = None
+    growth_stage: GrowthStage = "fingerlings"
+    stocking: Optional[list[PondStockingInput]] = None
     species_id: Optional[str] = None
     fish_species: Optional[str] = None
     monitoring_system_id: Optional[int] = None
@@ -43,6 +79,8 @@ class PondResponse(BaseModel):
     name: str
     farm_id: int
     fish_species: str
+    growth_stage: GrowthStage
+    stocking: list[PondStockingResponse] = Field(default_factory=list)
     species_id: Optional[str]
     monitoring_system_id: Optional[int]
     manager_id: Optional[int]

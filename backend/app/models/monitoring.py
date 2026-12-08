@@ -63,6 +63,7 @@ class FishGrowthRecord(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     pond_id = Column(Integer, ForeignKey("ponds.id"), nullable=False)
+    species_id = Column(String, ForeignKey("fish_species.id"), nullable=True)
     recorded_by_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     average_weight_g = Column(Float, nullable=False)
     estimated_count = Column(Integer, nullable=True)

@@ -15,6 +15,17 @@ const visiblePairingCodes = new Map();
 const ESP_MAC_ADDRESS_PATTERN = /^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/;
 const ESP_CHIP_ID_PATTERN = /^[0-9A-Fa-f]{6,8}$/;
 const RAIN_DEVICE_ID_PATTERN = /^RAIN-[0-9A-Fa-f]{6}$/;
+const GROWTH_STAGE_OPTIONS = [
+  { value: "hatchlings_swim_up_fry", label: "Hatchlings / Swim-up Fry", size: "0.5–1.5 cm" },
+  { value: "fry", label: "Fry", size: "1.5–3 cm" },
+  { value: "fingerlings", label: "Fingerlings", size: "3–5 cm" },
+  { value: "post_fingerlings", label: "Post-Fingerlings", size: "5–8 cm" },
+  { value: "juveniles", label: "Juveniles", size: "8–12 cm" },
+  { value: "post_juveniles_melange", label: "Post-Juveniles / Melange", size: "12–18 cm" },
+  { value: "table_size", label: "Table Size", size: "500 g – 1.2 kg" },
+  { value: "jumbo_size", label: "Jumbo Size", size: "1.5 kg – 3+ kg" },
+  { value: "broodstock", label: "Broodstock", size: "2 kg – 5+ kg — breeding stock" }
+];
 const OVERVIEW_METRIC_CONFIGS = [
   { id: "dissolved_oxygen_mg_l", label: "Dissolved Oxygen" },
   { id: "ph", label: "pH" },
@@ -477,13 +488,14 @@ function renderPondHealthTable() {
   const filteredPonds = userPonds.filter(pond => [
     pond.pond_id_code,
     pond.name,
-    pondSpeciesName(pond.species_id),
+    pondSpeciesName(pond),
+    pondStockingSummary(pond),
     pond.health_status
   ].some(value => String(value || "").toLocaleLowerCase().includes(query)));
 
   if (!userPonds.length) {
     status.textContent = "No ponds to search yet.";
-    tbody.innerHTML = `<tr><td colspan="5" class="py-6 text-center text-slate-500">No ponds yet. Add a pond to begin monitoring.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="6" class="py-6 text-center text-slate-500">No ponds yet. Add a pond to begin monitoring.</td></tr>`;
     return;
   }
 
@@ -496,7 +508,7 @@ function renderPondHealthTable() {
   if (!filteredPonds.length) {
     const row = document.createElement("tr");
     const cell = document.createElement("td");
-    cell.colSpan = 5;
+    cell.colSpan = 6;
     cell.className = "py-6 text-center text-slate-500";
     cell.textContent = "No ponds match your search. Try another name, code, species, or status.";
     row.appendChild(cell);
@@ -508,7 +520,8 @@ function renderPondHealthTable() {
     <tr class="hover:bg-slate-800/40 transition">
       <td class="py-3.5 px-6 font-mono font-semibold text-white">${pond.pond_id_code}</td>
       <td class="py-3.5 px-6 text-slate-300">${pond.name}</td>
-      <td class="py-3.5 px-6 text-slate-300">${pondSpeciesName(pond.species_id)}</td>
+      <td class="py-3.5 px-6 text-slate-300">${pondSpeciesName(pond)}</td>
+      <td class="py-3.5 px-6 text-slate-300">${pondStockingSummary(pond)}</td>
       <td class="py-3.5 px-6">${renderStatusBadge(pond.health_status)}</td>
       <td class="py-3.5 px-6 text-right">
         <button onclick="inspectPond(${pond.id})" class="px-3 py-1 bg-emerald-600/20 hover:bg-emerald-600/40 text-emerald-400 border border-emerald-500/30 rounded text-xs font-semibold">
@@ -546,7 +559,7 @@ async function fetchPonds(loadSelectedDetails = true) {
   // Populate Pond Dropdowns
   const monitorSelect = document.getElementById("monitor-pond-select");
   const manualSelect = document.getElementById("manual-pond-id");
-  const optionsHtml = userPonds.map(p => `<option value="${p.id}">${p.pond_id_code} — ${p.name} (${pondSpeciesName(p.species_id)})</option>`).join("");
+  const optionsHtml = userPonds.map(p => `<option value="${p.id}">${p.pond_id_code} — ${p.name} (${pondSpeciesName(p)})</option>`).join("");
   monitorSelect.innerHTML = optionsHtml || `<option value="">No ponds</option>`;
   manualSelect.innerHTML = optionsHtml || `<option value="">No ponds</option>`;
   const overviewSelect = document.getElementById("overview-pond-select");
@@ -601,6 +614,7 @@ function renderOverviewPond(data) {
   const inspectButton = document.getElementById("overview-inspect-button");
   const pondCode = document.getElementById("overview-pond-code");
   const pondSpecies = document.getElementById("overview-pond-species");
+  const stockingSummary = document.getElementById("overview-pond-stock-summary");
   const readingValue = document.getElementById("overview-latest-value");
   const readingMeta = document.getElementById("overview-latest-meta");
 
@@ -654,6 +668,7 @@ function renderOverviewPond(data) {
     title.textContent = "The Living Pond";
     pondCode.textContent = "NO POND SELECTED";
     pondSpecies.textContent = "Species unavailable";
+    stockingSummary.textContent = "Stocking details are unavailable.";
     scene.setAttribute("aria-label", "Neutral pond illustration. No live pond data selected.");
     readingValue.textContent = userPonds.length ? "Choose a pond" : "No pond data yet";
     readingMeta.textContent = userPonds.length
@@ -669,9 +684,8 @@ function renderOverviewPond(data) {
     ? `${data.pond_name} — ${data.pond_id_code || "Pond"}`
     : "The Living Pond";
   pondCode.textContent = data.pond_id_code || "POND";
-  pondSpecies.textContent = data.species
-    ? `${data.species.display_name} (${data.species.scientific_name})`
-    : "Choose a species";
+  pondSpecies.textContent = `${pondSpeciesName(data)} · ${growthStageLabel(data.growth_stage)}`;
+  stockingSummary.textContent = pondStockingSummary(data);
   renderOverviewMetrics(
     data.parameters,
     data.pond_name
@@ -1184,23 +1198,232 @@ async function fetchDevices() {
   });
 }
 
-function pondSpeciesName(speciesId) {
-  const species = fishSpecies.find(item => item.id === speciesId);
-  return species ? species.display_name : "Choose a species";
+function pondSpeciesName(pondOrSpeciesId) {
+  if (pondOrSpeciesId && typeof pondOrSpeciesId === "object") {
+    const names = [...new Set((pondOrSpeciesId.stocking || [])
+      .map(entry => entry.species_name || speciesName(entry.species_id))
+      .filter(Boolean))];
+    if (names.length) return names.join(" + ");
+    return speciesName(pondOrSpeciesId.species_id);
+  }
+  return speciesName(pondOrSpeciesId);
 }
 
-function populateSpeciesSelect(select, selectedValue = "") {
-  const chooseOption = document.createElement("option");
-  chooseOption.value = "";
-  chooseOption.textContent = "Choose a species";
-  select.replaceChildren(chooseOption);
-  fishSpecies.forEach(species => {
-    const option = document.createElement("option");
-    option.value = species.id;
-    option.textContent = `${species.display_name} (${species.scientific_name})`;
-    select.appendChild(option);
+function speciesName(speciesId) {
+  const species = fishSpecies.find(item => item.id === speciesId);
+  return species ? species.display_name : "No species selected";
+}
+
+function pondStockingSummary(pond) {
+  const entries = pond && Array.isArray(pond.stocking) ? pond.stocking : [];
+  if (!entries.length) {
+    return pond && pond.species_id
+      ? `${speciesName(pond.species_id)}: stock quantity not recorded`
+      : "No stock recorded";
+  }
+
+  const grouped = new Map();
+  entries.forEach(entry => {
+    const current = grouped.get(entry.species_id) || {
+      name: entry.species_name || speciesName(entry.species_id),
+      quantity: 0,
+      biomassGrams: 0
+    };
+    const quantity = Number(entry.quantity) || 0;
+    current.quantity += quantity;
+    current.biomassGrams += quantity * (Number(entry.average_weight_g) || 0);
+    grouped.set(entry.species_id, current);
   });
-  select.value = selectedValue || "";
+  const rows = [...grouped.values()];
+  const knownQuantityRows = rows.filter(entry => entry.quantity > 0);
+  const knownBiomassRows = rows.filter(entry => entry.quantity > 0 && entry.biomassGrams > 0);
+  const unknownRows = rows.filter(entry => entry.quantity <= 0 || entry.biomassGrams <= 0);
+  const knownQuantity = knownQuantityRows.reduce((total, entry) => total + entry.quantity, 0);
+  const knownBiomassKg = knownBiomassRows.reduce((total, entry) => total + entry.biomassGrams, 0) / 1000;
+  const breakdown = rows.map(entry => (
+    entry.quantity <= 0
+      ? `${entry.name}: stock quantity not recorded`
+      : entry.biomassGrams <= 0
+        ? `${entry.name}: ${entry.quantity.toLocaleString()} fish · average weight not recorded`
+        : `${entry.name}: ${entry.quantity.toLocaleString()} fish`
+  )).join(" · ");
+  const totals = unknownRows.length
+    ? `Known total ${knownQuantity.toLocaleString()} fish · ${knownBiomassKg.toFixed(2)} kg known estimated biomass; incomplete stock details`
+    : `Total ${knownQuantity.toLocaleString()} fish · ${knownBiomassKg.toFixed(2)} kg estimated stocked biomass`;
+  return `${breakdown} | ${totals}`;
+}
+
+function speciesKind(speciesId) {
+  const species = fishSpecies.find(item => item.id === speciesId);
+  const label = `${speciesId || ""} ${species ? species.display_name : ""}`.toLowerCase();
+  if (label.includes("catfish")) return "catfish";
+  if (label.includes("tilapia")) return "tilapia";
+  return "";
+}
+
+function dateInputValue(value) {
+  const date = value ? new Date(value) : new Date();
+  if (!Number.isFinite(date.getTime())) return "";
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000)
+    .toISOString()
+    .slice(0, 10);
+}
+
+function renderStockingInputs(container, entries, prefix, warningElement, disabled = false) {
+  if (!container) return;
+  const existingBySpecies = new Map();
+  (entries || []).forEach(entry => {
+    const current = existingBySpecies.get(entry.species_id) || {
+      quantity: 0,
+      biomassGrams: 0,
+      stockingDate: entry.stocking_date
+    };
+    const quantity = Number(entry.quantity) || 0;
+    current.quantity += quantity;
+    current.biomassGrams += quantity * (Number(entry.average_weight_g) || 0);
+    if (!current.stockingDate || new Date(entry.stocking_date) > new Date(current.stockingDate)) {
+      current.stockingDate = entry.stocking_date;
+    }
+    existingBySpecies.set(entry.species_id, current);
+  });
+  container.replaceChildren();
+
+  fishSpecies.forEach(species => {
+    const existing = existingBySpecies.get(species.id);
+    const group = document.createElement("fieldset");
+    group.className = "stocking-species-option rounded-lg border border-slate-700 bg-slate-950/40 p-3";
+    group.dataset.speciesId = species.id;
+
+    const legend = document.createElement("legend");
+    legend.className = "sr-only";
+    legend.textContent = species.display_name;
+    const selectionLabel = document.createElement("label");
+    selectionLabel.className = "flex items-center gap-2 text-sm font-semibold text-slate-200";
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.className = "stocking-species-checkbox h-4 w-4 accent-indigo-500";
+    checkbox.checked = Boolean(existing);
+    checkbox.disabled = disabled;
+    checkbox.setAttribute("aria-label", `Stock ${species.display_name}`);
+    const speciesText = document.createElement("span");
+    speciesText.textContent = `${species.display_name} (${species.scientific_name})`;
+    selectionLabel.append(checkbox, speciesText);
+
+    const details = document.createElement("div");
+    details.className = "mt-3 grid grid-cols-1 sm:grid-cols-3 gap-3";
+    details.hidden = !checkbox.checked;
+    const quantityValue = existing ? existing.quantity : "";
+    const averageWeightValue = existing && existing.quantity > 0
+      ? (existing.biomassGrams / existing.quantity).toFixed(1)
+      : "";
+    const stockingDateValue = dateInputValue(existing && existing.stockingDate);
+
+    const fields = [
+      { key: "quantity", label: "Quantity (fish)", type: "number", min: "1", step: "1", value: quantityValue },
+      { key: "average-weight", label: "Initial average weight (g)", type: "number", min: "0.1", step: "0.1", value: averageWeightValue },
+      { key: "stocking-date", label: "Stocking date", type: "date", min: "", step: "", value: stockingDateValue }
+    ];
+    fields.forEach(field => {
+      const wrapper = document.createElement("div");
+      const label = document.createElement("label");
+      label.className = "block text-xs font-medium text-slate-400 mb-1";
+      label.textContent = field.label;
+      const input = document.createElement("input");
+      input.type = field.type;
+      input.className = `stocking-${field.key} w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white`;
+      input.value = field.value;
+      input.required = checkbox.checked && field.type !== "date";
+      input.disabled = disabled;
+      if (field.min) input.min = field.min;
+      if (field.step) input.step = field.step;
+      label.htmlFor = `${prefix}-${species.id}-${field.key}`;
+      input.id = label.htmlFor;
+      input.addEventListener("input", () => updateStockingWarning(container, warningElement));
+      wrapper.append(label, input);
+      details.appendChild(wrapper);
+    });
+
+    checkbox.addEventListener("change", () => {
+      details.hidden = !checkbox.checked;
+      details.querySelectorAll("input").forEach(input => {
+        input.required = checkbox.checked && input.type !== "date";
+      });
+      updateStockingWarning(container, warningElement);
+    });
+
+    group.append(legend, selectionLabel, details);
+    container.appendChild(group);
+  });
+  updateStockingWarning(container, warningElement);
+}
+
+function exceedsCatfishTilapiaRatioWarning(catfishQuantity, tilapiaQuantity) {
+  return catfishQuantity > 0
+    && tilapiaQuantity > 0
+    && catfishQuantity * 3 > tilapiaQuantity;
+}
+
+function updateStockingWarning(container, warningElement) {
+  if (!warningElement) return;
+  const selectedSpecies = [...container.querySelectorAll(".stocking-species-option")]
+    .filter(group => group.querySelector(".stocking-species-checkbox").checked);
+  const quantityByKind = new Map();
+  selectedSpecies.forEach(group => {
+    const kind = speciesKind(group.dataset.speciesId);
+    const quantity = Number(group.querySelector(".stocking-quantity").value);
+    if (kind && Number.isInteger(quantity) && quantity > 0) {
+      quantityByKind.set(kind, quantity);
+    }
+  });
+  const catfish = quantityByKind.get("catfish") || 0;
+  const tilapia = quantityByKind.get("tilapia") || 0;
+  if (exceedsCatfishTilapiaRatioWarning(catfish, tilapia)) {
+    warningElement.textContent = "Stocking ratio warning: Catfish-to-Tilapia exceeds 1:3. Larger catfish may prey on smaller tilapia; sort by size or adjust the ratio or stocking timing.";
+    warningElement.classList.remove("hidden");
+  } else {
+    warningElement.textContent = "";
+    warningElement.classList.add("hidden");
+  }
+}
+
+function collectStockingInputs(container) {
+  const entries = [];
+  for (const group of container.querySelectorAll(".stocking-species-option")) {
+    if (!group.querySelector(".stocking-species-checkbox").checked) continue;
+    const quantity = Number(group.querySelector(".stocking-quantity").value);
+    const averageWeight = Number(group.querySelector(".stocking-average-weight").value);
+    const dateValue = group.querySelector(".stocking-stocking-date").value;
+    if (!Number.isInteger(quantity) || quantity <= 0 || !Number.isFinite(averageWeight) || averageWeight <= 0) {
+      return { entries: [], error: "Enter a positive whole-fish quantity and initial average weight for each selected species." };
+    }
+    entries.push({
+      species_id: group.dataset.speciesId,
+      quantity,
+      average_weight_g: averageWeight,
+      stocking_date: dateValue
+        ? new Date(`${dateValue}T00:00:00Z`).toISOString()
+        : new Date().toISOString()
+    });
+  }
+  if (!entries.length) {
+    return { entries, error: "Select at least one species to stock in this pond." };
+  }
+  return { entries, error: "" };
+}
+
+function growthStageLabel(value) {
+  return GROWTH_STAGE_OPTIONS.find(stage => stage.value === value)?.label
+    || GROWTH_STAGE_OPTIONS.find(stage => stage.value === "fingerlings").label;
+}
+
+function populateGrowthStageSelect(select, selectedValue = "fingerlings") {
+  select.replaceChildren(...GROWTH_STAGE_OPTIONS.map(stage => {
+    const option = document.createElement("option");
+    option.value = stage.value;
+    option.textContent = `${stage.label} (${stage.size})`;
+    return option;
+  }));
+  select.value = selectedValue || "fingerlings";
 }
 
 async function parseSpeciesResponse(response, fallbackMessage) {
@@ -1241,25 +1464,33 @@ async function fetchSpecies() {
       headers: { Authorization: `Bearer ${authToken}` }
     });
     fishSpecies = await parseSpeciesResponse(response, "Unable to load fish species");
-    populateSpeciesSelect(document.getElementById("new-pond-species"));
+    renderStockingInputs(
+      document.getElementById("new-pond-stocking-inputs"),
+      [],
+      "new-pond",
+      document.getElementById("new-pond-stocking-warning")
+    );
+    populateGrowthStageSelect(document.getElementById("new-pond-growth-stage"));
   } catch (error) {
     showReferenceLoadError(error);
     throw error;
   }
 }
 
-async function fetchSpeciesLimits(speciesId) {
-  if (!speciesLimitsCache[speciesId]) {
+async function fetchSpeciesLimits(speciesId, growthStage) {
+  const cacheKey = `${speciesId}:${growthStage}`;
+  if (!speciesLimitsCache[cacheKey]) {
+    const query = new URLSearchParams({ growth_stage: growthStage });
     const response = await fetch(
-      `${API_BASE}/api/species/${encodeURIComponent(speciesId)}/limits`,
+      `${API_BASE}/api/species/${encodeURIComponent(speciesId)}/limits?${query}`,
       { headers: { Authorization: `Bearer ${authToken}` } }
     );
-    speciesLimitsCache[speciesId] = await parseSpeciesResponse(
+    speciesLimitsCache[cacheKey] = await parseSpeciesResponse(
       response,
       `Unable to load ${speciesId} reference limits`
     );
   }
-  return speciesLimitsCache[speciesId];
+  return speciesLimitsCache[cacheKey];
 }
 
 function formatSpeciesRange(minimum, maximum, unit) {
@@ -1271,10 +1502,18 @@ function formatSpeciesRange(minimum, maximum, unit) {
 
 async function fetchReferences() {
   const tbody = document.getElementById("reference-table-body");
+  const stageSelect = document.getElementById("reference-growth-stage-select");
+  if (stageSelect.options.length === 0) {
+    const selectedPond = userPonds.find(
+      pond => String(pond.id) === document.getElementById("monitor-pond-select").value
+    );
+    populateGrowthStageSelect(stageSelect, selectedPond?.growth_stage || "fingerlings");
+  }
+  const growthStage = stageSelect.value || "fingerlings";
   let catalogs;
   try {
     catalogs = await Promise.all(
-      fishSpecies.map(species => fetchSpeciesLimits(species.id))
+      fishSpecies.map(species => fetchSpeciesLimits(species.id, growthStage))
     );
   } catch (error) {
     showReferenceLoadError(error);
@@ -1284,6 +1523,8 @@ async function fetchReferences() {
     showReferenceLoadError(new Error("The species API returned no species."));
     return;
   }
+  document.getElementById("reference-stage-description").textContent =
+    `${catalogs[0].growth_stage_label} (${catalogs[0].growth_stage_size}) profile. ${catalogs[0].stage_profile_note}`;
   const rows = [];
   catalogs.forEach(catalog => {
     catalog.limits
@@ -1834,7 +2075,9 @@ async function loadPondDetails(loadChart = true) {
   document.getElementById("pond-species-name").textContent =
     data.species?.display_name || "Choose a species";
   document.getElementById("pond-scientific-name").textContent =
-    data.species ? `(${data.species.scientific_name})` : "";
+    data.species
+      ? `(${data.species.scientific_name}) · ${growthStageLabel(data.growth_stage)}`
+      : "";
   // Assessment Banner
   const pill = document.getElementById("assessment-status-pill");
   pill.outerHTML = `<span id="assessment-status-pill">${renderStatusBadge(data.health_status)}</span>`;
@@ -2350,10 +2593,18 @@ async function handleRegisterSystem(event) {
 async function handleRegisterPond(event) {
   event.preventDefault();
   const form = event.currentTarget;
+  const stockingContainer = document.getElementById("new-pond-stocking-inputs");
+  const stockingResult = collectStockingInputs(stockingContainer);
+  const stockingError = document.getElementById("new-pond-stocking-error");
+  stockingError.textContent = stockingResult.error;
+  stockingError.classList.toggle("hidden", !stockingResult.error);
+  if (stockingResult.error) return;
+
   const payload = {
     pond_id_code: document.getElementById("new-pond-code").value.trim(),
     name: document.getElementById("new-pond-name").value.trim(),
-    species_id: document.getElementById("new-pond-species").value || null,
+    stocking: stockingResult.entries,
+    growth_stage: document.getElementById("new-pond-growth-stage").value || "fingerlings",
     monitoring_system_id: document.getElementById("new-pond-system").value
       ? Number(document.getElementById("new-pond-system").value)
       : null,
@@ -2375,6 +2626,14 @@ async function handleRegisterPond(event) {
   ));
   if (!data) return;
   form.reset();
+  renderStockingInputs(
+    stockingContainer,
+    [],
+    "new-pond",
+    document.getElementById("new-pond-stocking-warning")
+  );
+  stockingError.textContent = "";
+  stockingError.classList.add("hidden");
   await refreshAfterSavedAction(form, refreshAllData);
 }
 
@@ -2421,7 +2680,7 @@ function renderFarmSetup() {
   if (userPonds.length === 0) {
     const empty = document.createElement("p");
     empty.className = "text-sm text-slate-400";
-    empty.textContent = "Register a pond to save its fish species.";
+    empty.textContent = "Register a pond to add its fish species and stocking details.";
     pondCards.appendChild(empty);
     return;
   }
@@ -2433,25 +2692,92 @@ function renderFarmSetup() {
     title.className = "font-bold text-white";
     title.textContent = `${pond.pond_id_code} — ${pond.name}`;
 
-    const speciesLabel = document.createElement("label");
-    speciesLabel.className = "mt-3 block text-xs font-semibold uppercase text-slate-400 mb-1";
-    speciesLabel.htmlFor = `setup-species-${pond.id}`;
-    speciesLabel.textContent = "Fish species";
-    const select = document.createElement("select");
-    select.id = `setup-species-${pond.id}`;
-    select.className = "w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-sm text-white";
-    select.setAttribute("aria-label", `Fish species for ${pond.name}`);
-    populateSpeciesSelect(select, pond.species_id);
-    select.disabled = currentUser.role !== "admin";
-    select.addEventListener("change", () => updatePondSpecies(pond.id, select));
-    card.append(title, speciesLabel, select);
+    const controls = document.createElement("div");
+    controls.className = "mt-3 grid grid-cols-1 gap-3";
+    const stockingSummary = document.createElement("p");
+    stockingSummary.className = "text-xs leading-relaxed text-slate-300";
+    stockingSummary.textContent = pondStockingSummary(pond);
+
+    const stockingLabel = document.createElement("label");
+    stockingLabel.className = "block text-xs font-semibold uppercase text-slate-400 mb-1";
+    stockingLabel.textContent = "Species stocking";
+    const stockingContainer = document.createElement("div");
+    stockingContainer.id = `setup-stocking-${pond.id}`;
+    const stockingWarning = document.createElement("p");
+    stockingWarning.className = "hidden mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-200";
+    stockingWarning.setAttribute("role", "alert");
+    renderStockingInputs(
+      stockingContainer,
+      pond.stocking || [],
+      `setup-${pond.id}`,
+      stockingWarning,
+      currentUser.role !== "admin"
+    );
+    const saveStockingButton = document.createElement("button");
+    saveStockingButton.type = "button";
+    saveStockingButton.className = "rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-3 py-2 text-sm font-semibold text-indigo-200 hover:bg-indigo-500/20 disabled:opacity-50";
+    saveStockingButton.textContent = "Save stocking details";
+    saveStockingButton.disabled = currentUser.role !== "admin";
+    saveStockingButton.addEventListener("click", () => savePondStocking(
+      pond.id,
+      stockingContainer,
+      saveStockingButton
+    ));
+
+    const stageField = document.createElement("div");
+    const stageLabel = document.createElement("label");
+    stageLabel.className = "block text-xs font-semibold uppercase text-slate-400 mb-1";
+    stageLabel.htmlFor = `setup-growth-stage-${pond.id}`;
+    stageLabel.textContent = "Growth stage";
+    const stageSelect = document.createElement("select");
+    stageSelect.id = `setup-growth-stage-${pond.id}`;
+    stageSelect.className = "w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-sm text-white";
+    stageSelect.setAttribute("aria-label", `Growth stage for ${pond.name}`);
+    populateGrowthStageSelect(stageSelect, pond.growth_stage);
+    stageSelect.disabled = currentUser.role !== "admin";
+    stageSelect.addEventListener("change", () => updatePondGrowthStage(pond.id, stageSelect));
+    stageField.append(stageLabel, stageSelect);
+
+    const stockingField = document.createElement("div");
+    stockingField.append(stockingLabel, stockingContainer, stockingWarning, saveStockingButton);
+    controls.append(stockingSummary, stockingField, stageField);
+    card.append(title, controls);
     pondCards.appendChild(card);
   });
 }
 
-async function updatePondSpecies(pondId, select) {
+async function savePondStocking(pondId, container, button) {
+  const result = collectStockingInputs(container);
+  if (result.error) {
+    showFarmSetupError(result.error);
+    return;
+  }
+  button.disabled = true;
+  clearFarmSetupError();
+  try {
+    const response = await fetch(`${API_BASE}/api/ponds/${pondId}`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${authToken}`
+      },
+      body: JSON.stringify({ stocking: result.entries })
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || "Unable to save pond stocking.");
+    await refreshAllData();
+  } catch (error) {
+    showFarmSetupError(error.message || "Unable to save pond stocking.");
+  } finally {
+    if (button.isConnected) button.disabled = !currentUser || currentUser.role !== "admin";
+  }
+}
+
+async function updatePondSetting(pondId, select, field) {
   const pond = userPonds.find(item => item.id === pondId);
   if (!pond || currentUser.role !== "admin") return;
+  const fieldLabel = field === "species_id" ? "species" : "growth stage";
+  const previousValue = pond[field] || "";
   select.disabled = true;
   clearFarmSetupError();
 
@@ -2462,15 +2788,32 @@ async function updatePondSpecies(pondId, select) {
         "Content-Type": "application/json",
         Authorization: `Bearer ${authToken}`
       },
-      body: JSON.stringify({ species_id: select.value || null })
+      body: JSON.stringify({
+        [field]: field === "species_id" ? select.value || null : select.value
+      })
     });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.detail || "Unable to save pond species.");
+    if (!response.ok) throw new Error(data.detail || `Unable to save pond ${fieldLabel}.`);
+    if (field === "growth_stage") {
+      document.getElementById("reference-growth-stage-select").value = select.value;
+    }
     await refreshAllData();
   } catch (error) {
-    select.value = pond.species_id || "";
-    showFarmSetupError(error.message || "Unable to save pond species.");
+    select.value = previousValue;
+    showFarmSetupError(error.message || `Unable to save pond ${fieldLabel}.`);
   } finally {
     if (select.isConnected) select.disabled = false;
+  }
+}
+
+function updatePondGrowthStage(pondId, select) {
+  return updatePondSetting(pondId, select, "growth_stage");
+}
+
+async function handleReferenceStageChange() {
+  try {
+    await fetchReferences();
+  } catch (error) {
+    showReferenceLoadError(error);
   }
 }

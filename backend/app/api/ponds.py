@@ -3,16 +3,17 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
-from typing import List, Optional
+from typing import List, Optional, Sequence
 from app.core.database import get_db
 from app.core.security import get_current_user, require_admin
 from app.models.user import User
-from app.models.pond import Farm, Pond, MonitoringSystem
+from app.models.pond import Farm, Pond, MonitoringSystem, PondStocking
 from app.models.species import FishSpecies
 from app.schemas.pond import (
     MonitoringSystemCreate,
     MonitoringSystemResponse,
     PondCreate,
+    PondStockingInput,
     PondUpdate,
     PondResponse
 )
@@ -62,6 +63,7 @@ def explain_pond(
         pond.id,
         pond.species_id,
         now=datetime.now(timezone.utc),
+        growth_stage=pond.growth_stage,
     )
     rule_status = overall_pond_health_status([
         parameter["status"]
@@ -95,6 +97,36 @@ def _resolve_pond_species(
             raise HTTPException(status_code=400, detail="Choose a valid fish species.")
         return species
     return None
+
+
+def _resolve_stocking(
+    db: Session,
+    entries: Sequence[PondStockingInput],
+) -> tuple[list[PondStocking], list[FishSpecies]]:
+    stocking = []
+    species_rows = []
+    for entry in entries:
+        species = _resolve_pond_species(db, entry.species_id)
+        if species is None:
+            raise HTTPException(status_code=400, detail="Choose a valid fish species.")
+        species_rows.append(species)
+        stocking.append(PondStocking(
+            species_id=species.id,
+            quantity=entry.quantity,
+            average_weight_g=entry.average_weight_g,
+            stocking_date=entry.stocking_date or datetime.now(timezone.utc),
+        ))
+    return stocking, species_rows
+
+
+def _legacy_stocking_entry(species: Optional[FishSpecies]) -> list[PondStocking]:
+    if species is None:
+        return []
+    return [PondStocking(
+        species_id=species.id,
+        quantity=0,
+        average_weight_g=0,
+    )]
 
 
 # --- MONITORING SYSTEM ENDPOINTS (Phase 5) ---
@@ -158,7 +190,12 @@ def create_pond(
     pond_id_code = payload.pond_id_code.strip().upper()
     if not pond_id_code or db.query(Pond.id).filter(Pond.pond_id_code == pond_id_code).first() is not None:
         raise HTTPException(status_code=400, detail="A pond with this unique ID already exists.")
-    species = _resolve_pond_species(db, payload.species_id, payload.fish_species)
+    if payload.stocking is not None:
+        stocking, stocking_species = _resolve_stocking(db, payload.stocking)
+        species = stocking_species[0] if stocking_species else None
+    else:
+        species = _resolve_pond_species(db, payload.species_id, payload.fish_species)
+        stocking = _legacy_stocking_entry(species)
 
     if payload.monitoring_system_id:
         system = db.query(MonitoringSystem).filter(
@@ -192,11 +229,13 @@ def create_pond(
         name=payload.name.strip(),
         farm_id=farm.id,
         fish_species=species.display_name if species else "",
+        growth_stage=payload.growth_stage,
         species_id=species.id if species else None,
         monitoring_system_id=payload.monitoring_system_id,
         manager_id=payload.manager_id,
         farmer_id=payload.farmer_id
     )
+    new_pond.stocking = stocking
     db.add(new_pond)
     db.commit()
     db.refresh(new_pond)
@@ -233,7 +272,15 @@ def update_pond_assignments(
         raise HTTPException(status_code=404, detail="Pond not found.")
 
     update_data = payload.model_dump(exclude_unset=True)
-    if "species_id" in update_data or "fish_species" in update_data:
+    stocking_changed = "stocking" in update_data
+    if stocking_changed:
+        update_data.pop("stocking")
+        stocking, stocking_species = _resolve_stocking(db, payload.stocking or [])
+        pond.stocking = stocking
+        species = stocking_species[0] if stocking_species else None
+        update_data["species_id"] = species.id if species else None
+        update_data["fish_species"] = species.display_name if species else ""
+    elif "species_id" in update_data or "fish_species" in update_data:
         species = _resolve_pond_species(
             db,
             update_data.get("species_id"),
@@ -241,6 +288,10 @@ def update_pond_assignments(
         )
         update_data["species_id"] = species.id if species else None
         update_data["fish_species"] = species.display_name if species else ""
+        if species is None:
+            pond.stocking = []
+        elif not any(entry.species_id == species.id for entry in pond.stocking):
+            pond.stocking = _legacy_stocking_entry(species)
     if "manager_id" in update_data and update_data["manager_id"] is not None:
         manager = db.query(User).filter(
             User.id == update_data["manager_id"],
@@ -269,7 +320,7 @@ def update_pond_assignments(
 
     db.commit()
     db.refresh(pond)
-    if "species_id" in update_data:
+    if stocking_changed or "species_id" in update_data or "growth_stage" in update_data:
         evaluate_pond_health(pond, db)
         db.refresh(pond)
     return pond

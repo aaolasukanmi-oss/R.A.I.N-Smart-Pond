@@ -13,35 +13,57 @@
   <style>
     :root {
       color-scheme: dark;
-      --pond-ink: #FFF8E7;
-      --pond-primary: #FFF8E7;
-      --pond-teal: #C8FF2E;
-      --pond-lime: #C8FF2E;
-      --pond-mist: #1A1450;
-      --pond-surface: #2A2070;
-      --pond-line: #514890;
-      --pond-muted: #B9B2F0;
-      --pond-safe: #C8FF2E;
-      --pond-watch: #FFB13B;
-      --pond-critical: #FF4F9A;
-      --rsr-ground: #1A1450;
-      --rsr-plate: #2A2070;
-      --rsr-track: #221A5E;
-      --rsr-ink: #FFF8E7;
-      --rsr-muted: #B9B2F0;
-      --rsr-safe: #C8FF2E;
-      --rsr-safe-fill: rgba(200, 255, 46, 0.12);
-      --rsr-warn: #FFB13B;
-      --rsr-danger: #FF4F9A;
-      --rsr-warn-band: rgba(255, 177, 59, 0.45);
-      --rsr-ripple: 26px;
-      --rsr-ripple-line: rgba(255, 248, 231, 0.12);
-      --rsr-ripple-line-2: rgba(200, 255, 46, 0.11);
-      --rsr-grid: rgba(255, 248, 231, 0.12);
-      --rsr-radius: 28px;
-      --rsr-pill: 999px;
-      --rsr-font-display: "Unbounded", system-ui, sans-serif;
-      --rsr-font-text: "Bricolage Grotesque", system-ui, sans-serif;
+      /* Surface Hierarchy */
+      --pond-bg-canvas: #08131E;      /* Outer app canvas / background */
+      --pond-bg-sidebar: #0E1E2E;     /* Sidebar */
+      --pond-bg-card: #0E1E2E;        /* Main dashboard card containers */
+      --pond-bg-elevated: #142A40;    /* Elevated panels, dropdowns, & nested cards */
+      --pond-border-subtle: #1E3A54;  /* Subtle borders & dividers (1px solid) */
+      --pond-bg-active-nav: #18344E;  /* Active sidebar item background */
+      --pond-accent-nav: #38BDF8;     /* Sidebar active highlight (cyan) */
+
+      /* Typography */
+      --pond-text-primary: #F1F5F9;   /* Primary headings & key values */
+      --pond-text-body: #CBD5E1;      /* Body text */
+      --pond-text-muted: #94A3B8;     /* Secondary / muted helper labels */
+      --pond-text-eyebrow: #38BDF8;   /* Section eyebrow labels */
+
+      /* Buttons & Interactive */
+      --pond-btn-primary-bg: #10B981;
+      --pond-btn-primary-text: #041B15;
+      --pond-btn-primary-hover: #34D399;
+      --pond-btn-secondary-bg: #142A40;
+      --pond-btn-secondary-border: #38BDF8;
+      --pond-btn-secondary-text: #F1F5F9;
+
+      /* Semantic Status */
+      --pond-status-safe: #10B981;
+      --pond-status-safe-bg: rgba(16, 185, 129, 0.125); /* #10B98120 */
+      --pond-status-warning: #F59E0B;
+      --pond-status-warning-bg: rgba(245, 158, 11, 0.1); /* #F59E0B1A */
+      --pond-status-warning-border: rgba(245, 158, 11, 0.33); /* #F59E0B55 dashed */
+      --pond-status-critical: #EF4444;
+      --pond-status-critical-text: #FFFFFF;
+
+      /* Wave Grid & Fish */
+      --pond-visual-gradient-start: #0B2239;
+      --pond-visual-gradient-end: #103252;
+      --pond-wave-line: rgba(56, 189, 248, 0.14);
+      --pond-aquatic-telemetry: #38BDF8;
+      --pond-aquatic-telemetry-soft: #7DD3FC;
+
+      /* Compatibility aliases */
+      --pond-mist: var(--pond-bg-canvas);
+      --pond-surface: var(--pond-bg-card);
+      --pond-line: var(--pond-border-subtle);
+      --pond-muted: var(--pond-text-muted);
+      --pond-primary: var(--pond-text-primary);
+      --pond-ink: var(--pond-text-body);
+      --pond-safe: var(--pond-status-safe);
+      --pond-watch: var(--pond-status-warning);
+      --pond-critical: var(--pond-status-critical);
+      --pond-teal: var(--pond-accent-nav);
+      --pond-lime: var(--pond-status-safe);
     }
 
     body {
@@ -63,7 +85,7 @@
     }
 
     :focus-visible {
-      outline: 3px solid #C8FF2E;
+      outline: 3px solid var(--pond-accent-nav);
       outline-offset: 3px;
     }
 
@@ -211,7 +233,7 @@
       min-height: 210px;
       margin-top: 38px;
       overflow: hidden;
-      background: linear-gradient(135deg, #103b3b, #2b7773);
+      background: linear-gradient(135deg, var(--pond-visual-gradient-start), var(--pond-visual-gradient-end));
       border: 1px solid rgba(16, 59, 59, 0.15);
       border-radius: 20px;
       box-shadow: 0 22px 50px rgba(16, 59, 59, 0.13);
@@ -224,9 +246,9 @@
       width: 82%;
       aspect-ratio: 1;
       content: "";
-      border: 1px solid rgba(208, 232, 122, 0.28);
+      border: 1px solid var(--pond-wave-line);
       border-radius: 50%;
-      box-shadow: 0 0 0 22px rgba(208, 232, 122, 0.06), 0 0 0 46px rgba(208, 232, 122, 0.05);
+      box-shadow: 0 0 0 22px rgba(56, 189, 248, 0.03), 0 0 0 46px rgba(56, 189, 248, 0.02);
     }
 
     .pond-scene::after {
@@ -254,7 +276,7 @@
       bottom: 20px;
       padding: 12px 15px;
       color: var(--pond-primary);
-      background: #fff;
+      background: var(--pond-bg-elevated);
       border: 1px solid rgba(255,255,255,0.6);
       border-radius: 12px;
       box-shadow: 0 10px 24px rgba(4, 28, 29, 0.2);
@@ -288,7 +310,7 @@
       left: 43%;
       width: 2px;
       height: 128px;
-      background: linear-gradient(#d0e87a 0 72%, rgba(208,232,122,0.15) 72%);
+      background: linear-gradient(var(--pond-aquatic-telemetry) 0 72%, rgba(56, 189, 248, 0.1) 72%);
       transform: rotate(12deg);
     }
 
@@ -299,7 +321,7 @@
       width: 10px;
       height: 20px;
       content: "";
-      background: #d0e87a;
+      background: var(--pond-aquatic-telemetry);
       border-radius: 3px;
     }
 
@@ -319,7 +341,7 @@
       margin-left: auto;
       padding: clamp(24px, 3vw, 38px);
       color: var(--pond-ink);
-      background: var(--pond-surface);
+      background: var(--pond-bg-card);
       border: 1px solid var(--pond-line);
       border-radius: 22px;
       box-shadow: 0 24px 64px rgba(16, 59, 59, 0.11);
@@ -385,7 +407,7 @@
       top: 0;
       height: 100vh;
       align-self: flex-start;
-      background: var(--pond-primary) !important;
+      background: var(--pond-bg-sidebar) !important;
       border-color: rgba(255,255,255,0.12) !important;
     }
 
@@ -903,6 +925,7 @@
   <select id="overview-pond-select" onchange="selectOverviewPond()">
   <option value="">Loading ponds...</option>
   </select>
+  <p id="overview-pond-stock-summary" class="mt-2 text-sm text-slate-400" aria-live="polite">Stocking details are unavailable.</p>
   <div class="overview-status-panel">
   <div class="overview-status-heading">
   <span class="overview-field-label">LATEST STORED STATUS</span>
@@ -991,8 +1014,8 @@
 
   <section class="bg-slate-900 border border-slate-800 rounded-xl p-5 md:p-6 space-y-5" aria-labelledby="farm-setup-title">
   <div>
-  <h3 id="farm-setup-title" class="text-lg font-bold text-white">Registered pond species</h3>
-  <p class="text-sm text-slate-400 mt-1">Species is saved with each pond in the database, so readings use the same profile on every device. Farm admins can update a pond's species below.</p>
+  <h3 id="farm-setup-title" class="text-lg font-bold text-white">Pond stocking and growth stage</h3>
+  <p class="text-sm text-slate-400 mt-1">Review species-by-species stock counts and estimated biomass. Farm admins can update stocking details and the pond growth-stage profile.</p>
   </div>
   <div id="farm-setup-error" role="alert" class="hidden p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-300 text-sm"></div>
   <div id="farm-setup-ponds" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
@@ -1044,12 +1067,13 @@
   <th scope="col" class="py-3 px-6">Pond ID</th>
   <th scope="col" class="py-3 px-6">Pond Name</th>
   <th scope="col" class="py-3 px-6">Fish Species</th>
+  <th scope="col" class="py-3 px-6">Stocking / Biomass</th>
   <th scope="col" class="py-3 px-6">Safety Status</th>
   <th scope="col" class="py-3 px-6 text-right">Action</th>
   </tr>
   </thead>
   <tbody id="pond-health-table-body" class="divide-y divide-slate-800 text-sm">
-  <tr><td colspan="5" class="py-6 text-center text-slate-500">No ponds registered yet.</td></tr>
+  <tr><td colspan="6" class="py-6 text-center text-slate-500">No ponds registered yet.</td></tr>
   </tbody>
   </table>
   </div>
@@ -1339,21 +1363,27 @@
   class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-white" />
   </div>
   </div>
-  <div class="grid grid-cols-2 gap-3">
   <div>
-  <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Fish Species</label>
-  <select id="new-pond-species" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-white">
-  <option value="">Choose a species</option>
+  <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Species to stock</label>
+  <div id="new-pond-stocking-inputs" class="space-y-3"></div>
+  <p id="new-pond-stocking-warning" role="alert" class="hidden mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-200"></p>
+  <p id="new-pond-stocking-error" role="alert" class="hidden mt-2 text-sm text-red-300"></p>
+  </div>
+  <div class="grid grid-cols-1 gap-3">
+  <div>
+  <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Fish Growth Stage</label>
+  <select id="new-pond-growth-stage" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-white">
+  <option value="fingerlings">Fingerlings (3–5 cm)</option>
   </select>
   </div>
+  </div>
+  <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
   <div>
   <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Link Monitoring System</label>
   <select id="new-pond-system" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-white">
   <option value="">-- None Yet --</option>
   </select>
   </div>
-  </div>
-  <div class="grid grid-cols-2 gap-3">
   <div>
   <label class="block text-xs font-semibold uppercase text-slate-400 mb-1">Assign Manager</label>
   <select id="new-pond-manager" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-white">
@@ -1426,7 +1456,12 @@
   <section id="sec-references" class="hidden space-y-6">
   <div class="reference-page-header">
   <h2 class="text-2xl font-bold text-white">Fish Species Water Quality Reference Database</h2>
-  <p class="text-sm text-slate-400">Species-specific water-quality reference limits and sources.</p>
+  <p class="text-sm text-slate-400">Species-specific water-quality reference limits adjusted for fish growth stage.</p>
+  <div class="mt-4 max-w-xl">
+  <label for="reference-growth-stage-select" class="block text-xs font-semibold uppercase text-slate-400 mb-1">Growth stage profile</label>
+  <select id="reference-growth-stage-select" onchange="handleReferenceStageChange()" class="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-white"></select>
+  <p id="reference-stage-description" class="mt-2 text-xs text-slate-400"></p>
+  </div>
   </div>
   <div class="reference-table-panel bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
   <div class="reference-table-scroll overflow-x-auto">

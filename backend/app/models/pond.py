@@ -1,4 +1,5 @@
-from sqlalchemy import Column, Integer, String, ForeignKey, DateTime
+from sqlalchemy import Column, Integer, String, ForeignKey, DateTime, Float
+from sqlalchemy.orm import relationship
 from datetime import datetime, timezone
 from app.core.database import Base
 
@@ -19,6 +20,12 @@ class Pond(Base):
     name = Column(String, nullable=False)
     farm_id = Column(Integer, ForeignKey("farms.id"), nullable=False)
     fish_species = Column(String, nullable=False, default="")
+    growth_stage = Column(
+        String,
+        nullable=False,
+        default="fingerlings",
+        server_default="fingerlings",
+    )
     species_id = Column(String, ForeignKey("fish_species.id"), nullable=True, index=True)
     monitoring_system_id = Column(Integer, ForeignKey("monitoring_systems.id"), nullable=True)
     manager_id = Column(Integer, ForeignKey("users.id"), nullable=True)
@@ -26,6 +33,43 @@ class Pond(Base):
     pond_status = Column(String, default="Active")  # "Active" or "Inactive"
     health_status = Column(String, default="DATA UNAVAILABLE")  # SAFE, ALERT, ENDANGERED, DATA UNAVAILABLE
     registration_date = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    stocking = relationship(
+        "PondStocking",
+        back_populates="pond",
+        cascade="all, delete-orphan",
+        order_by="PondStocking.stocking_date.desc()",
+    )
+
+
+class PondStocking(Base):
+    """A species batch stocked into a pond."""
+
+    __tablename__ = "pond_stockings"
+
+    id = Column(Integer, primary_key=True, index=True)
+    pond_id = Column(Integer, ForeignKey("ponds.id"), nullable=False, index=True)
+    species_id = Column(String, ForeignKey("fish_species.id"), nullable=False)
+    quantity = Column(Integer, nullable=False)
+    average_weight_g = Column(Float, nullable=False)
+    stocking_date = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+    created_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+
+    pond = relationship("Pond", back_populates="stocking")
+    species = relationship("FishSpecies")
+
+    @property
+    def species_name(self) -> str:
+        return self.species.display_name if self.species else self.species_id
+
 
 class MonitoringSystem(Base):
     __tablename__ = "monitoring_systems"

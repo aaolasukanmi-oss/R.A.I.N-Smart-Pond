@@ -20,8 +20,12 @@ from app.api.devices import (
     router,
     unpair_device,
 )
+from app.api.ponds import create_pond, update_pond_assignments
+from app.api.species import get_species_limits
 from app.api.monitoring import (
+    GrowthRecordPayload,
     HardwarePayload,
+    add_fish_growth_record,
     get_parameter_history,
     get_my_notifications,
     get_pond_latest_status,
@@ -33,10 +37,12 @@ from app.core.database import Base
 from app.core.security import require_admin
 from app.core.schema_upgrade import upgrade_sqlite_schema
 from app.models.devices import Device, DeviceReading
-from app.models.monitoring import SensorReading
-from app.models.pond import Farm, MonitoringSystem, Pond
+from app.models.monitoring import FishGrowthRecord, SensorReading
+from app.models.pond import Farm, MonitoringSystem, Pond, PondStocking
 from app.models.security_event import SecurityEvent
 from app.models.user import User
+from app.schemas.pond import PondCreate, PondResponse, PondStockingInput, PondUpdate
+from app.services.species_database import seed_fish_species_database
 from app.services.device_security import is_ingest_ip_blocked, record_suspicious_attempt
 
 
@@ -99,6 +105,7 @@ class DeviceRoutesRegressionTests(unittest.TestCase):
     def test_device_list_migrates_demo_column_and_keeps_existing_readings(self):
         with self.engine.begin() as connection:
             connection.execute(text("ALTER TABLE device_readings DROP COLUMN is_demo"))
+            connection.execute(text("ALTER TABLE ponds DROP COLUMN growth_stage"))
 
         with Session(self.engine) as db:
             device = db.get(Device, "RAIN-975C92")
@@ -117,6 +124,7 @@ class DeviceRoutesRegressionTests(unittest.TestCase):
             reading = db.query(DeviceReading).one()
             self.assertEqual(reading.value, 125.5)
             self.assertFalse(reading.is_demo)
+            self.assertEqual(db.get(Pond, self.pond_id).growth_stage, "fingerlings")
 
         with Session(self.engine) as db:
             response = jsonable_encoder(list_devices(
@@ -133,6 +141,262 @@ class DeviceRoutesRegressionTests(unittest.TestCase):
                 SimpleNamespace(id=self.admin_id, role="admin", farm_id=self.farm_id),
             ))
         self.assertEqual(pond_status["pond_id"], self.pond_id)
+
+    def test_pond_growth_stage_persists_and_adjusts_species_assessment(self):
+        admin = SimpleNamespace(id=self.admin_id, role="admin", farm_id=self.farm_id)
+        with Session(self.engine) as db:
+            seed_fish_species_database(db)
+            default_pond = create_pond(
+                PondCreate(
+                    pond_id_code="POND-DEFAULT-STAGE",
+                    name="Default stage pond",
+                ),
+                db,
+                admin,
+            )
+            self.assertEqual(default_pond.growth_stage, "fingerlings")
+
+            fry_catalog = get_species_limits("catfish", db, growth_stage="fry")
+            fry_temperature_limit = next(
+                item for item in fry_catalog["limits"]
+                if item["parameter_id"] == "temperature_c"
+            )
+            self.assertGreater(fry_temperature_limit["safe_min"], 26)
+            for parameter_id in ("tds_ppm", "turbidity"):
+                uncalibrated_limit = next(
+                    item for item in fry_catalog["limits"]
+                    if item["parameter_id"] == parameter_id
+                )
+                self.assertFalse(uncalibrated_limit["stage_adjusted"])
+                self.assertIsNone(uncalibrated_limit["safe_min"])
+
+            pond = create_pond(
+                PondCreate(
+                    pond_id_code="POND-STAGE",
+                    name="Stage test pond",
+                    species_id="catfish",
+                    growth_stage="fry",
+                ),
+                db,
+                admin,
+            )
+            pond_id = pond.id
+            db.add(SensorReading(
+                pond_id=pond_id,
+                parameter_name="Temperature",
+                value=26.5,
+                unit="°C",
+                timestamp=datetime.now(timezone.utc),
+                is_demo=False,
+            ))
+            db.commit()
+            update_pond_assignments(
+                pond_id,
+                PondUpdate(growth_stage="fry"),
+                db,
+                admin,
+            )
+            fry_status = get_pond_latest_status(pond_id, db, admin)
+            temperature = next(
+                item for item in fry_status["parameters"]
+                if item["parameter_id"] == "temperature_c"
+            )
+            self.assertEqual(temperature["status"], "Warning")
+            self.assertEqual(temperature["growth_stage"], "fry")
+            self.assertIn("Fry", temperature["reason"])
+
+            update_pond_assignments(
+                pond_id,
+                PondUpdate(growth_stage="table_size"),
+                db,
+                admin,
+            )
+            table_size_status = get_pond_latest_status(pond_id, db, admin)
+            temperature = next(
+                item for item in table_size_status["parameters"]
+                if item["parameter_id"] == "temperature_c"
+            )
+            self.assertEqual(temperature["status"], "Safe")
+
+        with Session(self.engine) as reloaded_db:
+            self.assertEqual(reloaded_db.get(Pond, pond_id).growth_stage, "table_size")
+
+    def test_pond_supports_multiple_stocking_species_and_combined_totals(self):
+        admin = SimpleNamespace(id=self.admin_id, role="admin", farm_id=self.farm_id)
+        with Session(self.engine) as db:
+            seed_fish_species_database(db)
+            pond = create_pond(
+                PondCreate(
+                    pond_id_code="POND-POLYCULTURE",
+                    name="Polyculture pond",
+                    stocking=[
+                        PondStockingInput(
+                            species_id="catfish",
+                            quantity=100,
+                            average_weight_g=80,
+                        ),
+                        PondStockingInput(
+                            species_id="tilapia",
+                            quantity=300,
+                            average_weight_g=20,
+                        ),
+                    ],
+                ),
+                db,
+                admin,
+            )
+            pond_id = pond.id
+            response = PondResponse.model_validate(pond)
+            self.assertEqual(pond.species_id, "catfish")
+            self.assertEqual(
+                {entry.species_id for entry in response.stocking},
+                {"catfish", "tilapia"},
+            )
+            self.assertEqual(
+                sum(entry.quantity for entry in response.stocking),
+                400,
+            )
+
+            status_response = get_pond_latest_status(pond_id, db, admin)
+            self.assertEqual(status_response["stocking_totals"]["quantity"], 400)
+            self.assertEqual(
+                status_response["stocking_totals"]["estimated_biomass_kg"],
+                14.0,
+            )
+
+            update_pond_assignments(
+                pond_id,
+                PondUpdate(stocking=[
+                    PondStockingInput(
+                        species_id="catfish",
+                        quantity=200,
+                        average_weight_g=100,
+                    ),
+                    PondStockingInput(
+                        species_id="tilapia",
+                        quantity=600,
+                        average_weight_g=25,
+                    ),
+                ]),
+                db,
+                admin,
+            )
+            db.refresh(pond)
+            self.assertEqual(
+                {entry.species_id: entry.quantity for entry in pond.stocking},
+                {"catfish": 200, "tilapia": 600},
+            )
+
+    def test_stocking_migration_backfills_legacy_single_species_ponds(self):
+        with Session(self.engine) as db:
+            seed_fish_species_database(db)
+            pond = Pond(
+                pond_id_code="POND-LEGACY-STOCK",
+                name="Legacy catfish pond",
+                farm_id=self.farm_id,
+                fish_species="Catfish",
+                species_id="catfish",
+            )
+            db.add(pond)
+            db.commit()
+            pond_id = pond.id
+
+        with self.engine.begin() as connection:
+            connection.execute(text("DROP TABLE pond_stockings"))
+            connection.execute(text("DROP TABLE fish_growth_records"))
+            connection.execute(text("""
+                CREATE TABLE fish_growth_records (
+                    id INTEGER PRIMARY KEY,
+                    pond_id INTEGER NOT NULL,
+                    recorded_by_id INTEGER NOT NULL,
+                    average_weight_g FLOAT NOT NULL,
+                    estimated_count INTEGER,
+                    feeding_rate_kg FLOAT,
+                    notes TEXT,
+                    recorded_at DATETIME
+                )
+            """))
+
+        upgrade_sqlite_schema(self.engine)
+        upgrade_sqlite_schema(self.engine)
+        self.assertIn(
+            "species_id",
+            {column["name"] for column in inspect(self.engine).get_columns("fish_growth_records")},
+        )
+        with Session(self.engine) as db:
+            entries = db.query(PondStocking).filter_by(pond_id=pond_id).all()
+            self.assertEqual(len(entries), 1)
+            self.assertEqual(entries[0].species_id, "catfish")
+            self.assertEqual(entries[0].quantity, 0)
+            self.assertEqual(entries[0].average_weight_g, 0)
+
+    def test_stocking_input_rejects_nonpositive_quantity_or_weight(self):
+        with self.assertRaises(ValueError):
+            PondStockingInput(
+                species_id="catfish",
+                quantity=0,
+                average_weight_g=25,
+            )
+        with self.assertRaises(ValueError):
+            PondStockingInput(
+                species_id="tilapia",
+                quantity=10,
+                average_weight_g=0,
+            )
+
+    def test_growth_and_feeding_records_require_species_for_polyclulture(self):
+        admin = SimpleNamespace(id=self.admin_id, role="admin", farm_id=self.farm_id)
+        with Session(self.engine) as db:
+            seed_fish_species_database(db)
+            pond = create_pond(
+                PondCreate(
+                    pond_id_code="POND-GROWTH-STOCK",
+                    name="Growth test pond",
+                    stocking=[
+                        PondStockingInput(
+                            species_id="catfish",
+                            quantity=100,
+                            average_weight_g=80,
+                        ),
+                        PondStockingInput(
+                            species_id="tilapia",
+                            quantity=300,
+                            average_weight_g=20,
+                        ),
+                    ],
+                ),
+                db,
+                admin,
+            )
+            with self.assertRaises(HTTPException) as error:
+                add_fish_growth_record(
+                    GrowthRecordPayload(
+                        pond_id=pond.id,
+                        average_weight_g=100,
+                        estimated_count=100,
+                        feeding_rate_kg=2,
+                    ),
+                    db,
+                    admin,
+                )
+            self.assertEqual(error.exception.status_code, 422)
+
+            record = add_fish_growth_record(
+                GrowthRecordPayload(
+                    pond_id=pond.id,
+                    species_id="tilapia",
+                    average_weight_g=30,
+                    estimated_count=300,
+                    feeding_rate_kg=1.5,
+                ),
+                db,
+                admin,
+            )
+            self.assertEqual(record.species_id, "tilapia")
+            self.assertEqual(
+                db.query(FishGrowthRecord).filter_by(pond_id=pond.id).count(),
+                1,
+            )
 
     def test_valid_unpaired_sensor_packet_updates_device_last_seen(self):
         test_device_key = secrets.token_urlsafe(24)

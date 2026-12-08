@@ -1,22 +1,11 @@
 #auth-screen.auth-screen {
-  --pond-ink: #FFF8E7;
-  --pond-primary: #FFF8E7;
-  --pond-teal: #C8FF2E;
-  --pond-lime: #C8FF2E;
-  --pond-mist: #1A1450;
-  --pond-surface: #2A2070;
-  --pond-line: #514890;
-  --pond-muted: #B9B2F0;
-  --pond-safe: #C8FF2E;
-  --pond-watch: #FFB13B;
-  --pond-critical: #FF4F9A;
   min-height: 100vh;
   padding-inline: clamp(20px, 6vw, 88px);
-  color: #f8fafc;
+  color: var(--pond-text-primary);
   background:
-    radial-gradient(ellipse at 12% 78%, rgba(34, 211, 197, 0.14), transparent 34%),
-    radial-gradient(ellipse at 88% 18%, rgba(8, 126, 173, 0.2), transparent 30%),
-    linear-gradient(135deg, #061826 0%, #092c3c 100%);
+    radial-gradient(ellipse at 12% 78%, rgba(56, 189, 248, 0.08), transparent 34%),
+    radial-gradient(ellipse at 88% 18%, rgba(56, 189, 248, 0.1), transparent 30%),
+    var(--pond-bg-canvas);
 }
 
 #auth-screen .landing-nav {
@@ -26,7 +15,7 @@
 
 #auth-screen .brand-lockup {
   gap: 13px;
-  color: #f8fafc;
+  color: var(--pond-text-primary);
   font-size: 16px;
 }
 
@@ -39,7 +28,7 @@
 
 #auth-screen .landing-nav-note {
   max-width: 220px;
-  color: #b6c8d2;
+  color: var(--pond-text-muted);
   font-size: 10px;
   letter-spacing: 0.1em;
   text-align: right;
@@ -71,7 +60,7 @@
 #auth-screen .landing-copy h1 {
   max-width: 610px;
   margin-top: 22px;
-  color: #f8fafc;
+  color: var(--pond-text-primary);
   font-size: clamp(44px, 5vw, 68px);
   letter-spacing: -0.06em;
   line-height: 1.06;
@@ -79,7 +68,7 @@
 
 #auth-screen .landing-copy > p {
   max-width: 530px;
-  color: #c4d4dd;
+  color: var(--pond-text-body);
   font-size: 16px;
   line-height: 1.8;
 }
@@ -88,15 +77,15 @@
   min-height: 48px;
   margin-top: 27px;
   padding-inline: 20px;
-  color: #061826;
-  background: #22d3c5;
+  color: var(--pond-btn-primary-text);
+  background: var(--pond-btn-primary-bg);
   border-radius: 12px;
   box-shadow: 0 9px 24px rgba(34, 211, 197, 0.16);
 }
 
 #auth-screen .landing-cta:hover {
-  color: #061826;
-  background: #67e8f9;
+  color: var(--pond-btn-primary-text);
+  background: var(--pond-btn-primary-hover);
 }
 
 #auth-screen .landing-features {
@@ -116,7 +105,7 @@
 }
 
 #auth-screen .landing-features strong {
-  color: #f8fafc;
+  color: var(--pond-text-primary);
   font-size: 11px;
   line-height: 1.5;
 }
@@ -124,8 +113,8 @@
 #auth-screen .pond-scene {
   min-height: 230px;
   margin-top: 34px;
-  background: linear-gradient(135deg, #061826 0%, #075b63 52%, #087ead 100%);
-  border-color: rgba(103, 232, 249, 0.22);
+  background: linear-gradient(135deg, var(--pond-visual-gradient-start) 0%, var(--pond-visual-gradient-end) 100%);
+  border-color: var(--pond-border-subtle);
   border-radius: 24px;
   box-shadow: 0 24px 54px rgba(0, 0, 0, 0.22);
 }
@@ -141,7 +130,7 @@
 }
 
 #auth-screen .pond-probe::after {
-  background: #22d3c5;
+  background: var(--pond-btn-primary-bg);
 }
 
 #auth-screen .pond-scene-reading {
@@ -232,7 +221,7 @@
 }
 
 #auth-screen .landing-footer {
-  color: #b6c8d2;
+  color: var(--pond-text-muted);
   padding-top: 18px;
   border-top: 1px solid rgba(248, 250, 252, 0.14);
   font-size: 9px;
@@ -262,301 +251,11 @@
 
 @media (max-width: 640px) {
   #auth-screen.auth-screen {
-    padding-inline: 18px;
-  }
-
-  #auth-screen .landing-nav {
-    min-height: 68px;
-  }
-
-  #auth-screen .landing-nav-note {
-    max-width: 132px;
-    font-size: 8px;
-  }
-
-  #auth-screen .landing-layout {
-    gap: 32px;
-    padding-block: 24px 34px;
-  }
-
-  #auth-screen .auth-card {
-    padding: 24px 20px;
-    border-radius: 19px;
-  }
-
-  #auth-screen .landing-copy h1 {
-    font-size: clamp(39px, 11vw, 48px);
-  }
-
-  #auth-screen .landing-features {
-    gap: 8px;
-    margin-top: 25px;
-  }
-
-  #auth-screen .landing-features div {
-    padding-left: 8px;
-  }
-
-  #auth-screen .landing-features strong {
-    font-size: 10px;
-  }
-
-  #auth-screen .pond-scene {
-    min-height: 185px;
-    margin-top: 25px;
-    border-radius: 18px;
-  }
-
-  #auth-screen .pond-scene-label {
-    top: 17px;
-    left: 17px;
-    max-width: 155px;
-    font-size: 8px;
-  }
-
-  #auth-screen .sample-label {
-    top: 14px;
-    right: 12px;
-    font-size: 7px;
-  }
-
-  #auth-screen .pond-scene-reading {
-    right: 14px;
-    bottom: 14px;
-    min-width: 150px;
-    padding: 10px 12px;
-  }
-
-  #auth-screen .landing-footer {
-    line-height: 1.6;
-    text-align: center;
-  }
-}
-
-#dashboard-screen #sec-overview > div:first-child {
-  padding-bottom: 4px;
-}
-
-#dashboard-screen #sec-overview > div:first-child h2 {
-  color: var(--pond-primary) !important;
-  font-size: clamp(1.7rem, 2.4vw, 2rem);
-  letter-spacing: -0.04em;
-}
-
-#dashboard-screen #sec-overview > div:first-child p {
-  color: var(--pond-muted) !important;
-}
-
-#dashboard-screen #sec-overview > div:first-child button {
-  min-height: 44px;
-  color: var(--pond-primary) !important;
-  background: #fff !important;
-  border: 1px solid var(--pond-line) !important;
-  border-radius: 12px;
-  box-shadow: 0 4px 12px rgba(16, 59, 59, 0.06);
-}
-
-#dashboard-screen #sec-overview > div:first-child button:hover {
-  background: #f6f9f5 !important;
-  border-color: #b7c9bd !important;
-}
-
-#dashboard-screen #sec-overview > section[aria-labelledby="farm-setup-title"] {
-  border-radius: 18px;
-  box-shadow: 0 8px 24px rgba(16, 59, 59, 0.05);
-}
-
-#dashboard-screen #farm-setup-title {
-  color: var(--pond-primary) !important;
-}
-
-#dashboard-screen #sec-overview > section[aria-labelledby="farm-setup-title"] > div:first-child p {
-  color: var(--pond-muted) !important;
-  line-height: 1.65;
-}
-
-#dashboard-screen #farm-setup-ponds > article {
-  border-radius: 14px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8);
-}
-
-#dashboard-screen #farm-setup-ponds > article select {
-  min-height: 44px;
-  border-radius: 10px !important;
-}
-
-#dashboard-screen #sec-overview > div.grid.grid-cols-2 {
-  gap: 12px;
-}
-
-#dashboard-screen #sec-overview > div.grid.grid-cols-2 > div {
-  min-width: 0;
-  min-height: 98px;
-  padding: 16px 18px;
-  background: #fff !important;
-  border: 1px solid var(--pond-line) !important;
-  border-radius: 16px;
-  box-shadow: 0 7px 20px rgba(16, 59, 59, 0.045);
-}
-
-#dashboard-screen #sec-overview > div.grid.grid-cols-2 > div:nth-child(1) {
-  border-top: 3px solid var(--pond-primary) !important;
-}
-
-#dashboard-screen #sec-overview > div.grid.grid-cols-2 > div:nth-child(2) {
-  border-top: 3px solid var(--pond-safe) !important;
-}
-
-#dashboard-screen #sec-overview > div.grid.grid-cols-2 > div:nth-child(3) {
-  border-top: 3px solid var(--pond-watch) !important;
-}
-
-#dashboard-screen #sec-overview > div.grid.grid-cols-2 > div:nth-child(4) {
-  border-top: 3px solid var(--pond-critical) !important;
-}
-
-#dashboard-screen #sec-overview > div.grid.grid-cols-2 > div:nth-child(5) {
-  border-top: 3px solid #8a9b91 !important;
-}
-
-#dashboard-screen #sec-overview > div.grid.grid-cols-2 > div > p:first-child {
-  color: var(--pond-muted) !important;
-  font-size: 0.66rem;
-  letter-spacing: 0.09em;
-  line-height: 1.4;
-}
-
-#dashboard-screen #sec-overview > div.grid.grid-cols-2 > div > p:last-child {
-  margin-top: 8px;
-  font-family: "IBM Plex Mono", monospace;
-  font-variant-numeric: tabular-nums;
-}
-
-#dashboard-screen #sec-overview > div:last-child {
-  background: #fff !important;
-  border: 1px solid var(--pond-line) !important;
-  border-radius: 18px;
-  box-shadow: 0 9px 26px rgba(16, 59, 59, 0.055);
-}
-
-#dashboard-screen #sec-overview > div:last-child > div:first-child {
-  min-height: 60px;
-  padding: 16px 20px;
-  background: #fbfcfa;
-}
-
-#dashboard-screen #sec-overview > div:last-child > div:first-child h3 {
-  color: var(--pond-primary) !important;
-  letter-spacing: 0.08em;
-}
-
-#dashboard-screen #sec-overview > div:last-child > div:first-child span {
-  color: var(--pond-muted) !important;
-}
-
-#dashboard-screen #sec-overview table {
-  min-width: 700px;
-}
-
-#dashboard-screen #sec-overview thead tr {
-  background: #f4f7f3 !important;
-}
-
-#dashboard-screen #sec-overview th {
-  padding: 13px 18px;
-  color: var(--pond-muted) !important;
-  font-size: 0.67rem;
-  letter-spacing: 0.08em;
-  white-space: nowrap;
-}
-
-#dashboard-screen #sec-overview tbody td {
-  padding: 14px 18px;
-  border-bottom: 1px solid #e8efeb;
-}
-
-#dashboard-screen #sec-overview tbody tr:last-child td {
-  border-bottom: 0;
-}
-
-#dashboard-screen #sec-overview tbody tr:hover {
-  background: #f6f9f5;
-}
-
-#dashboard-screen #sec-overview tbody button {
-  min-height: 38px;
-  padding: 7px 14px;
-  color: var(--pond-primary) !important;
-  background: #eaf3e9 !important;
-  border: 1px solid #c8dac9 !important;
-  border-radius: 10px;
-}
-
-#dashboard-screen #sec-overview tbody button:hover {
-  background: #dcebdc !important;
-}
-
-#dashboard-screen #dashboard-error,
-#dashboard-screen #farm-setup-error {
-  color: #8f2f2c !important;
-  background: #fdf0ee !important;
-  border-color: #e4b7b2 !important;
-  border-radius: 12px;
-}
-
-@media (min-width: 720px) {
-  #dashboard-screen #sec-overview > div.grid.grid-cols-2 {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
-@media (min-width: 1280px) {
-  #dashboard-screen #sec-overview > div.grid.grid-cols-2 {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 639px) {
-  #dashboard-screen #sec-overview > div.grid.grid-cols-2 > div {
-    min-height: 90px;
-    padding: 13px 14px;
-    border-radius: 14px;
-  }
-
-  #dashboard-screen #sec-overview > div.grid.grid-cols-2 > div > p:first-child {
-    font-size: 0.61rem;
-  }
-
-  #dashboard-screen #sec-overview > div:last-child > div:first-child {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 5px;
-    padding: 15px 16px;
-  }
-
-  #dashboard-screen #sec-overview th,
-  #dashboard-screen #sec-overview tbody td {
-    padding-inline: 14px;
-  }
-}
-
-#dashboard-screen {
-  --pond-ink: #FFF8E7;
-  --pond-primary: #FFF8E7;
-  --pond-teal: #C8FF2E;
-  --pond-lime: #C8FF2E;
-  --pond-mist: #1A1450;
-  --pond-surface: #2A2070;
-  --pond-line: #514890;
-  --pond-muted: #B9B2F0;
-  --pond-safe: #C8FF2E;
-  --pond-watch: #FFB13B;
-  --pond-critical: #FF4F9A;
 }
 
 #dashboard-screen > aside {
   background: #061826 !important;
-  border-color: rgba(248, 250, 252, 0.12) !important;
+  border-color: var(--pond-border-subtle) !important;
 }
 
 #dashboard-screen > aside .text-slate-400 {
@@ -568,7 +267,7 @@
 }
 
 #dashboard-screen > aside .nav-btn:hover {
-  background: rgba(103, 232, 249, 0.12) !important;
+  background: var(--pond-bg-active-nav) !important;
 }
 
 #dashboard-screen > aside .nav-btn[class~="bg-emerald-600/15"] {
@@ -584,7 +283,7 @@
 }
 
 #dashboard-screen main [class*="bg-slate-950"] {
-  background: #f4f8fa !important;
+  background: var(--pond-bg-elevated) !important;
 }
 
 #dashboard-screen main [class*="bg-slate-800"] {
@@ -610,7 +309,7 @@
   gap: 20px;
   align-items: stretch;
   padding: clamp(18px, 2.4vw, 30px);
-  background: #fff;
+  background: var(--pond-bg-card);
   border: 1px solid var(--pond-line);
   border-radius: 22px;
   box-shadow: 0 14px 36px rgba(6, 24, 38, 0.07);
@@ -665,7 +364,7 @@
   width: 100%;
   margin-top: 16px;
   padding: 14px;
-  background: #f4f8fa;
+  background: var(--pond-bg-elevated);
   border: 1px solid #e0e9ee;
   border-radius: 14px;
 }
@@ -763,7 +462,7 @@
   position: relative;
   min-height: 330px;
   overflow: hidden;
-  background: linear-gradient(145deg, #061826 0%, #075b63 58%, #087ead 100%);
+  background: linear-gradient(145deg, var(--pond-visual-gradient-start) 0%, var(--pond-visual-gradient-end) 100%);
   border: 1px solid rgba(103, 232, 249, 0.25);
   border-radius: 18px;
   isolation: isolate;
@@ -808,7 +507,7 @@
 }
 
 #dashboard-screen .overview-water-glow {
-  fill: rgba(34, 211, 197, 0.17);
+  fill: var(--pond-wave-line);
 }
 
 #dashboard-screen .overview-pond-scene.state-warning .overview-water-glow {
@@ -825,7 +524,7 @@
 
 #dashboard-screen .overview-water-line {
   fill: none;
-  stroke: rgba(185, 243, 233, 0.42);
+  stroke: var(--pond-wave-line);
   stroke-linecap: round;
   stroke-width: 2;
 }
@@ -836,11 +535,11 @@
 }
 
 #dashboard-screen .overview-fish {
-  fill: rgba(248, 250, 252, 0.76);
+  fill: var(--pond-aquatic-telemetry);
 }
 
 #dashboard-screen .overview-fish-small {
-  fill: rgba(185, 243, 233, 0.72);
+  fill: var(--pond-aquatic-telemetry-soft);
 }
 
 #dashboard-screen .overview-fish-eye {
@@ -893,7 +592,7 @@
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   overflow: hidden;
-  background: #fff;
+  background: var(--pond-bg-card);
   border: 1px solid var(--pond-line);
   border-radius: 16px;
   box-shadow: 0 7px 22px rgba(6, 24, 38, 0.045);
@@ -947,7 +646,7 @@
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   padding: 8px 0;
-  background: #fff;
+  background: var(--pond-bg-card);
   border: 1px solid var(--pond-line);
   border-radius: 16px;
   box-shadow: 0 7px 22px rgba(6, 24, 38, 0.045);
@@ -997,7 +696,7 @@
 }
 
 #dashboard-screen #farm-setup-ponds > article {
-  background: #f4f8fa !important;
+  background: var(--pond-bg-elevated) !important;
   border-color: #d6e2e8 !important;
 }
 
@@ -1006,7 +705,7 @@
 }
 
 #dashboard-screen #sec-overview > div:last-child > div:first-child {
-  background: #f4f8fa;
+  background: var(--pond-bg-elevated);
 }
 
 #dashboard-screen #sec-overview thead tr {
@@ -1040,7 +739,7 @@
 
 #dashboard-screen #sec-monitoring > div:first-child {
   padding: clamp(16px, 2.2vw, 24px);
-  background: #fff;
+  background: var(--pond-bg-card);
   border: 1px solid var(--pond-line);
   border-radius: 18px;
   box-shadow: 0 8px 24px rgba(6, 24, 38, 0.045);
@@ -1066,7 +765,7 @@
 
 #dashboard-screen #assessment-banner {
   padding: clamp(18px, 2.2vw, 26px);
-  background: #fff !important;
+  background: var(--pond-bg-card) !important;
   border-color: var(--pond-line) !important;
   border-radius: 18px;
   box-shadow: 0 8px 24px rgba(6, 24, 38, 0.045);
@@ -1108,7 +807,7 @@
 #dashboard-screen #parameter-cards-grid > article {
   min-width: 0;
   padding: 18px;
-  background: #fff !important;
+  background: var(--pond-bg-card) !important;
   border-color: var(--pond-line) !important;
   border-radius: 16px;
   box-shadow: 0 7px 22px rgba(6, 24, 38, 0.045);
@@ -1117,7 +816,7 @@
 #dashboard-screen .monitoring-parameters-empty {
   padding: 18px;
   color: var(--pond-muted);
-  background: #fff;
+  background: var(--pond-bg-card);
   border: 1px dashed var(--pond-line);
   border-radius: 14px;
   line-height: 1.55;
@@ -1175,7 +874,7 @@
 
 #dashboard-screen .monitoring-chart-panel {
   padding: clamp(18px, 2.4vw, 30px);
-  background: #fff !important;
+  background: var(--pond-bg-card) !important;
   border-color: var(--pond-line) !important;
   border-radius: 20px;
   box-shadow: 0 10px 28px rgba(6, 24, 38, 0.055);
@@ -1213,7 +912,7 @@
 
 #dashboard-screen #sec-manual-entry > .manual-entry-header {
   padding: clamp(18px, 2.2vw, 26px);
-  background: #fff;
+  background: var(--pond-bg-card);
   border: 1px solid var(--pond-line);
   border-radius: 18px;
   box-shadow: 0 8px 24px rgba(6, 24, 38, 0.045);
@@ -1233,7 +932,7 @@
 #dashboard-screen .manual-entry-grid > div {
   min-width: 0;
   padding: clamp(18px, 2.2vw, 26px);
-  background: #fff !important;
+  background: var(--pond-bg-card) !important;
   border-color: var(--pond-line) !important;
   border-radius: 20px;
   box-shadow: 0 10px 28px rgba(6, 24, 38, 0.055);
@@ -1269,7 +968,7 @@
 
 #dashboard-screen #sec-ponds-manage > .pond-management-header {
   padding: clamp(18px, 2.2vw, 26px);
-  background: #fff;
+  background: var(--pond-bg-card);
   border: 1px solid var(--pond-line);
   border-radius: 18px;
   box-shadow: 0 8px 24px rgba(6, 24, 38, 0.045);
@@ -1290,7 +989,7 @@
 #dashboard-screen #admin-device-panel {
   min-width: 0;
   padding: clamp(18px, 2.2vw, 26px);
-  background: #fff !important;
+  background: var(--pond-bg-card) !important;
   border-color: var(--pond-line) !important;
   border-radius: 20px;
   box-shadow: 0 10px 28px rgba(6, 24, 38, 0.055);
@@ -1355,7 +1054,7 @@
 #dashboard-screen #device-credentials-output {
   padding: 13px;
   color: var(--pond-ink) !important;
-  background: #fff !important;
+  background: var(--pond-bg-card) !important;
   border: 1px solid #efdfb9;
   border-radius: 10px;
   font-family: "IBM Plex Mono", monospace;
@@ -1376,7 +1075,7 @@
 
 #dashboard-screen #sec-staff-manage > .staff-management-header {
   padding: clamp(18px, 2.2vw, 26px);
-  background: #fff;
+  background: var(--pond-bg-card);
   border: 1px solid var(--pond-line);
   border-radius: 18px;
   box-shadow: 0 8px 24px rgba(6, 24, 38, 0.045);
@@ -1395,7 +1094,7 @@
 #dashboard-screen .staff-management-grid > div {
   min-width: 0;
   padding: clamp(18px, 2.2vw, 26px);
-  background: #fff !important;
+  background: var(--pond-bg-card) !important;
   border-color: var(--pond-line) !important;
   border-radius: 20px;
   box-shadow: 0 10px 28px rgba(6, 24, 38, 0.055);
@@ -1452,7 +1151,7 @@
 
 #dashboard-screen #sec-references > .reference-page-header {
   padding: clamp(18px, 2.2vw, 26px);
-  background: #fff;
+  background: var(--pond-bg-card);
   border: 1px solid var(--pond-line);
   border-radius: 18px;
   box-shadow: 0 8px 24px rgba(6, 24, 38, 0.045);
@@ -1489,7 +1188,7 @@
 }
 
 #dashboard-screen .reference-table-panel {
-  background: #fff !important;
+  background: var(--pond-bg-card) !important;
   border-color: var(--pond-line) !important;
   border-radius: 18px;
   box-shadow: 0 10px 28px rgba(6, 24, 38, 0.055);
@@ -1548,7 +1247,7 @@
 
 #dashboard-screen #sec-notifications > .notifications-page-header {
   padding: clamp(18px, 2.2vw, 26px);
-  background: #fff;
+  background: var(--pond-bg-card);
   border: 1px solid var(--pond-line);
   border-radius: 18px;
   box-shadow: 0 8px 24px rgba(6, 24, 38, 0.045);
@@ -1572,7 +1271,7 @@
 #dashboard-screen .notification-card {
   min-width: 0;
   padding: clamp(18px, 2vw, 24px);
-  background: #fff !important;
+  background: var(--pond-bg-card) !important;
   border-color: var(--pond-line) !important;
   border-left: 4px solid #d59a2c !important;
   border-radius: 16px;
@@ -1620,7 +1319,7 @@
   margin: 0;
   padding: 24px;
   color: var(--pond-muted) !important;
-  background: #fff;
+  background: var(--pond-bg-card);
   border: 1px dashed var(--pond-line);
   border-radius: 16px;
   text-align: center;

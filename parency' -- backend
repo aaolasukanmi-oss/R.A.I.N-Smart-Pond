@@ -9,3 +9,9 @@
   q  :q  Q  :Q  ZZ     Exit.
  ---------------------------------------------------------------------------
 
+                           MMOOVVIINNGG
+
+  e  ^E  j  ^N  CR  *  Forward  one line   (or _N lines).
+  y  ^Y  k  ^K  ^P  *  Backward one line   (or _N lines).
+  J                 *  Forward  one line, but don't stop at end-of-file.
+  K  Y              *  Backward one line, but don't stop at beginning-of-file.

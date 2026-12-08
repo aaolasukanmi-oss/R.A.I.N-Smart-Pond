@@ -83,6 +83,7 @@ class GrowthRecordPayload(BaseModel):
     average_weight_g: float
     estimated_count: Optional[int] = None
     feeding_rate_kg: Optional[float] = None
+    species_id: Optional[str] = None
     notes: Optional[str] = None
 
 
@@ -304,6 +305,7 @@ def get_pond_latest_status(
         pond.id,
         pond.species_id,
         now=datetime.now(timezone.utc),
+        growth_stage=pond.growth_stage,
     )
 
     latest_assessment = (
@@ -331,18 +333,43 @@ def get_pond_latest_status(
             "suggested_solution": None,
         }
 
+    pond_stocking = list(pond.stocking)
     return {
         "pond_id": pond.id,
         "pond_id_code": pond.pond_id_code,
         "pond_name": pond.name,
         "fish_species": species.display_name if species else None,
         "species_id": pond.species_id,
+        "growth_stage": pond.growth_stage,
         "species": ({
             "id": species.id,
             "display_name": species.display_name,
             "common_name": species.common_name,
             "scientific_name": species.scientific_name,
         } if species else None),
+        "stocking": [
+            {
+                "id": entry.id,
+                "species_id": entry.species_id,
+                "species_name": entry.species_name,
+                "quantity": entry.quantity,
+                "average_weight_g": entry.average_weight_g,
+                "stocking_date": entry.stocking_date,
+            }
+            for entry in pond_stocking
+        ],
+        "stocking_totals": {
+            "quantity": sum(entry.quantity for entry in pond_stocking),
+            "estimated_biomass_kg": round(sum(
+                entry.quantity * entry.average_weight_g
+                for entry in pond_stocking
+                if entry.quantity > 0 and entry.average_weight_g > 0
+            ) / 1000, 3),
+            "complete": bool(pond_stocking) and all(
+                entry.quantity > 0 and entry.average_weight_g > 0
+                for entry in pond_stocking
+            ),
+        },
         "health_status": health_status,
         "last_device_reading_at": last_device_reading_at,
         "assessment": latest_assessment,
@@ -625,8 +652,22 @@ def add_fish_growth_record(payload: GrowthRecordPayload, db: Session = Depends(g
     pond = db.query(Pond).filter(Pond.id == payload.pond_id).first()
     if pond is None or not _can_access_pond(db, current_user, pond):
         raise HTTPException(status_code=404, detail="Pond not found.")
+    stocking_species_ids = {entry.species_id for entry in pond.stocking}
+    if not stocking_species_ids and pond.species_id:
+        stocking_species_ids.add(pond.species_id)
+    species_id = payload.species_id
+    if species_id is not None and species_id not in stocking_species_ids:
+        raise HTTPException(status_code=400, detail="Species is not stocked in this pond.")
+    if species_id is None:
+        if len(stocking_species_ids) > 1:
+            raise HTTPException(
+                status_code=422,
+                detail="Choose a species for this growth and feeding record.",
+            )
+        species_id = next(iter(stocking_species_ids), pond.species_id)
     record = FishGrowthRecord(
         pond_id=payload.pond_id,
+        species_id=species_id,
         recorded_by_id=current_user.id,
         average_weight_g=payload.average_weight_g,
         estimated_count=payload.estimated_count,
