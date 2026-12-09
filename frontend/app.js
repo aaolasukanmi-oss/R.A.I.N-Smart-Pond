@@ -71,7 +71,8 @@ function switchAuthTab(mode) {
     tabReg.className = inactiveTabClass;
   }
 }
-function togglePasswordVisibility(inputId, btnEl) {
+
+function togglePassword(inputId, btnEl) {
   const input = document.getElementById(inputId);
   if (!input) return;
 
@@ -210,10 +211,6 @@ async function runFormAction(form, action) {
   }
 }
 
-function togglePassword(inputId, btnEl) {
-  togglePasswordVisibility(inputId, btnEl);
-}
-
 function showAuthError(msg) {
   const box = document.getElementById("auth-error");
   box.textContent = msg;
@@ -301,11 +298,11 @@ async function handleAdminRegister(event) {
   const password = document.getElementById("reg-password").value;
 
   try {
-const response = await fetch(`${API_BASE}/api/auth/register-admin`, {
-  method: "POST",
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ username, farm_name, password })
-});
+    const response = await fetch(`${API_BASE}/api/auth/register-admin`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, farm_name, password })
+    });
     const data = await response.json();
 
     if (response.ok) {
@@ -322,6 +319,7 @@ const response = await fetch(`${API_BASE}/api/auth/register-admin`, {
     showAuthError(err.message || "Unable to reach server.");
   }
 }
+
 async function handleResetPassword(event) {
   event.preventDefault();
   document.getElementById("auth-error").classList.add("hidden");
@@ -345,10 +343,12 @@ async function handleResetPassword(event) {
     showAuthError(err.message || "Unable to reset password.");
   }
 }
+
 async function loadCurrentUser() {
   let res;
   try {
-    res = await fetch(`${API_BASE}/api/auth/me`, { headers: { Authorization: `Bearer ${authToken}` }
+    res = await fetch(`${API_BASE}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${authToken}` }
     });
   } catch (err) {
     showAuthError(err.message || "Unable to reach the server.");
@@ -397,6 +397,18 @@ async function loadCurrentUser() {
 }
 
 function logout() {
+  if (statusRefreshTimer) {
+    window.clearInterval(statusRefreshTimer);
+    statusRefreshTimer = null;
+  }
+  if (chartRefreshTimer !== null) {
+    window.clearTimeout(chartRefreshTimer);
+    chartRefreshTimer = null;
+  }
+  if (wqChartInstance) {
+    wqChartInstance.destroy();
+    wqChartInstance = null;
+  }
   hideDeviceCredentials();
   document.getElementById("dashboard-screen").classList.remove("sidebar-open");
   document.getElementById("sidebar-menu-toggle").setAttribute("aria-expanded", "false");
@@ -424,7 +436,9 @@ function showSection(sectionKey) {
   if (sectionKey === "security-events" && (!currentUser || currentUser.role !== "admin")) return;
   const sections = ["overview", "monitoring", "manual-entry", "ponds-manage", "staff-manage", "references", "notifications", "security-events"];
   sections.forEach(sec => {
-    document.getElementById(`sec-${sec}`).classList.add("hidden"); }); document.getElementById(`sec-${sectionKey}`).classList.remove("hidden");
+    document.getElementById(`sec-${sec}`).classList.add("hidden");
+  });
+  document.getElementById(`sec-${sectionKey}`).classList.remove("hidden");
 
   document.querySelectorAll(".nav-btn").forEach(btn => {
     if (btn.dataset.nav === sectionKey) {
@@ -516,28 +530,69 @@ function renderPondHealthTable() {
     return;
   }
 
-  tbody.innerHTML = filteredPonds.map(pond => `
-    <tr class="hover:bg-slate-800/40 transition">
-      <td class="py-3.5 px-6 font-mono font-semibold text-white">${pond.pond_id_code}</td>
-      <td class="py-3.5 px-6 text-slate-300">${pond.name}</td>
-      <td class="py-3.5 px-6 text-slate-300">${pondSpeciesName(pond)}</td>
-      <td class="py-3.5 px-6 text-slate-300">${pondStockingSummary(pond)}</td>
-      <td class="py-3.5 px-6">${renderStatusBadge(pond.health_status)}</td>
-      <td class="py-3.5 px-6 text-right">
-        <button onclick="inspectPond(${pond.id})" class="px-3 py-1 bg-emerald-600/20 hover:bg-emerald-600/40 text-emerald-400 border border-emerald-500/30 rounded text-xs font-semibold">
-          Inspect
-        </button>
-      </td>
-    </tr>
-  `).join("");
+  const rows = filteredPonds.map(pond => {
+    const row = document.createElement("tr");
+    row.className = "hover:bg-slate-800/40 transition";
+
+    const codeCell = document.createElement("td");
+    codeCell.className = "py-3.5 px-6 font-mono font-semibold text-white";
+    codeCell.textContent = pond.pond_id_code || "";
+
+    const nameCell = document.createElement("td");
+    nameCell.className = "py-3.5 px-6 text-slate-300";
+    nameCell.textContent = pond.name || "";
+
+    const speciesCell = document.createElement("td");
+    speciesCell.className = "py-3.5 px-6 text-slate-300";
+    speciesCell.textContent = pondSpeciesName(pond);
+
+    const stockingCell = document.createElement("td");
+    stockingCell.className = "py-3.5 px-6 text-slate-300";
+    stockingCell.textContent = pondStockingSummary(pond);
+
+    const statusCell = document.createElement("td");
+    statusCell.className = "py-3.5 px-6";
+    statusCell.appendChild(createStatusBadgeElement(pond.health_status));
+
+    const actionCell = document.createElement("td");
+    actionCell.className = "py-3.5 px-6 text-right";
+    const inspectButton = document.createElement("button");
+    inspectButton.type = "button";
+    inspectButton.className = "px-3 py-1 bg-emerald-600/20 hover:bg-emerald-600/40 text-emerald-400 border border-emerald-500/30 rounded text-xs font-semibold";
+    inspectButton.textContent = "Inspect";
+    inspectButton.addEventListener("click", () => inspectPond(pond.id));
+    actionCell.appendChild(inspectButton);
+
+    row.append(codeCell, nameCell, speciesCell, stockingCell, statusCell, actionCell);
+    return row;
+  });
+  tbody.replaceChildren(...rows);
 }
 
 function filterPondHealthOverview() {
   renderPondHealthTable();
 }
 
+function setPondSelectOptions(selectEl, ponds, emptyText) {
+  selectEl.replaceChildren();
+  if (!ponds.length) {
+    const option = document.createElement("option");
+    option.value = "";
+    option.textContent = emptyText;
+    selectEl.appendChild(option);
+    return;
+  }
+  ponds.forEach(pond => {
+    const option = document.createElement("option");
+    option.value = String(pond.id);
+    option.textContent = `${pond.pond_id_code} — ${pond.name} (${pondSpeciesName(pond)})`;
+    selectEl.appendChild(option);
+  });
+}
+
 async function fetchPonds(loadSelectedDetails = true) {
-  const res = await fetch(`${API_BASE}/api/ponds/`, { headers: { Authorization: `Bearer ${authToken}` }
+  const res = await fetch(`${API_BASE}/api/ponds/`, {
+    headers: { Authorization: `Bearer ${authToken}` }
   });
   const data = await readJsonResponse(res);
   if (!res.ok) throw new Error(data.detail || "Unable to load ponds.");
@@ -559,9 +614,13 @@ async function fetchPonds(loadSelectedDetails = true) {
   // Populate Pond Dropdowns
   const monitorSelect = document.getElementById("monitor-pond-select");
   const manualSelect = document.getElementById("manual-pond-id");
-  const optionsHtml = userPonds.map(p => `<option value="${p.id}">${p.pond_id_code} — ${p.name} (${pondSpeciesName(p)})</option>`).join("");
-  monitorSelect.innerHTML = optionsHtml || `<option value="">No ponds</option>`;
-  manualSelect.innerHTML = optionsHtml || `<option value="">No ponds</option>`;
+  const previousMonitorValue = monitorSelect.value;
+  setPondSelectOptions(monitorSelect, userPonds, "No ponds");
+  setPondSelectOptions(manualSelect, userPonds, "No ponds");
+  if (previousMonitorValue && userPonds.some(pond => String(pond.id) === previousMonitorValue)) {
+    monitorSelect.value = previousMonitorValue;
+  }
+
   const overviewSelect = document.getElementById("overview-pond-select");
   overviewSelect.replaceChildren();
   if (userPonds.length === 0) {
@@ -573,7 +632,7 @@ async function fetchPonds(loadSelectedDetails = true) {
   } else {
     userPonds.forEach(pond => {
       const option = document.createElement("option");
-      option.value = pond.id;
+      option.value = String(pond.id);
       option.textContent = `${pond.pond_id_code} — ${pond.name}`;
       overviewSelect.appendChild(option);
     });
@@ -591,7 +650,7 @@ async function fetchPonds(loadSelectedDetails = true) {
   } else {
     userPonds.forEach(pond => {
       const option = document.createElement("option");
-      option.value = pond.id;
+      option.value = String(pond.id);
       option.textContent = `${pond.pond_id_code} — ${pond.name}`;
       devicePondSelect.appendChild(option);
     });
@@ -745,22 +804,27 @@ function computeStratificationProfile(doReading) {
   const bottom = Math.max(0, top - 1.5);
   return { top, mid, bottom };
 }
+
 function statusClassFromValue(status) {
   const map = { Safe: "safe", Warning: "warning", Danger: "danger", Incomplete: "unavailable", Unavailable: "unavailable" };
   return map[status] || "unavailable";
 }
+
 function statusIcon(status) {
   const map = { Safe: "✓", Warning: "⚠", Danger: "✖", Incomplete: "—", Unavailable: "—" };
   return map[status] || "—";
 }
+
 function statusLabel(status) {
   const map = { Safe: "SAFE", Warning: "ALERT", Danger: "ENDANGERED", Incomplete: "DATA UNAVAILABLE", Unavailable: "DATA UNAVAILABLE" };
   return map[status] || "DATA UNAVAILABLE";
 }
+
 function formatRsrcTime(timestamp) {
   if (!timestamp) return "No timestamp";
   try { return new Intl.DateTimeFormat("en-NG", { dateStyle: "medium", timeStyle: "short", timeZone: "Africa/Lagos" }).format(new Date(timestamp)); } catch { return String(timestamp); }
 }
+
 function renderScaleAndRippleHeroPlaceholder() {
   const container = document.getElementById("rsr-hero-container");
   if (!container) return;
@@ -796,11 +860,6 @@ function renderScaleAndRippleHeroPlaceholder() {
 function renderScaleAndRippleHero(data) {
   const container = document.getElementById("rsr-hero-container");
   if (!container) return;
-
-  const supportedStatuses = ["SAFE", "ALERT", "ENDANGERED", "DATA UNAVAILABLE", "Unavailable"];
-  const status = data && supportedStatuses.includes(data.health_status)
-    ? data.health_status
-    : "DATA UNAVAILABLE";
 
   if (!data) {
     renderScaleAndRippleHeroPlaceholder();
@@ -1700,17 +1759,29 @@ async function fetchSecurityEvents() {
   list.replaceChildren(...cards);
 }
 
-function renderStatusBadge(status) {
+function createStatusBadgeElement(status) {
+  const span = document.createElement("span");
   if (status === "SAFE") {
-    return `<span class="rsr-badge rsr-state--safe px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">✓ SAFE</span>`;
+    span.className = "rsr-badge rsr-state--safe px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30";
+    span.textContent = "✓ SAFE";
   } else if (status === "ALERT") {
-    return `<span class="rsr-badge rsr-state--warning px-2.5 py-1 rounded-full text-xs font-bold bg-amber-500/15 text-amber-400 border border-amber-500/30">⚠ ALERT</span>`;
+    span.className = "rsr-badge rsr-state--warning px-2.5 py-1 rounded-full text-xs font-bold bg-amber-500/15 text-amber-400 border border-amber-500/30";
+    span.textContent = "⚠ ALERT";
   } else if (status === "ENDANGERED") {
-    return `<span class="rsr-badge rsr-state--danger px-2.5 py-1 rounded-full text-xs font-bold bg-red-500/15 text-red-400 border border-red-500/30">! ENDANGERED</span>`;
+    span.className = "rsr-badge rsr-state--danger px-2.5 py-1 rounded-full text-xs font-bold bg-red-500/15 text-red-400 border border-red-500/30";
+    span.textContent = "! ENDANGERED";
   } else if (status === "Unavailable") {
-    return `<span class="rsr-badge rsr-state--warning px-2.5 py-1 rounded-full text-xs font-bold bg-amber-500/15 text-amber-400 border border-amber-500/30">⚠ SENSOR OFFLINE</span>`;
+    span.className = "rsr-badge rsr-state--warning px-2.5 py-1 rounded-full text-xs font-bold bg-amber-500/15 text-amber-400 border border-amber-500/30";
+    span.textContent = "⚠ SENSOR OFFLINE";
+  } else {
+    span.className = "rsr-badge rsr-state--unavailable px-2.5 py-1 rounded-full text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700";
+    span.textContent = "— DATA UNAVAILABLE";
   }
-  return `<span class="rsr-badge rsr-state--unavailable px-2.5 py-1 rounded-full text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700">— DATA UNAVAILABLE</span>`;
+  return span;
+}
+
+function renderStatusBadge(status) {
+  return createStatusBadgeElement(status).outerHTML;
 }
 
 function formatReadingSource(source, fallback) {
@@ -1975,7 +2046,7 @@ function renderParameterCard(param, parameters = []) {
 }
 
 async function inspectPond(pondId) {
-  document.getElementById("monitor-pond-select").value = pondId;
+  document.getElementById("monitor-pond-select").value = String(pondId);
   showSection("monitoring");
   await loadPondDetails();
 }
@@ -2078,9 +2149,12 @@ async function loadPondDetails(loadChart = true) {
     data.species
       ? `(${data.species.scientific_name}) · ${growthStageLabel(data.growth_stage)}`
       : "";
+
   // Assessment Banner
   const pill = document.getElementById("assessment-status-pill");
-  pill.outerHTML = `<span id="assessment-status-pill">${renderStatusBadge(data.health_status)}</span>`;
+  const nextBadge = createStatusBadgeElement(data.health_status);
+  nextBadge.id = "assessment-status-pill";
+  pill.replaceWith(nextBadge);
 
   const problemEl = document.getElementById("assessment-problem");
   const effectEl = document.getElementById("assessment-effect");
@@ -2106,9 +2180,7 @@ async function loadPondDetails(loadChart = true) {
   const grid = document.getElementById("parameter-cards-grid");
   grid.replaceChildren(...data.parameters
     .filter(parameter => parameter.parameter_id !== "conductivity_us_cm")
-    .map(
-    parameter => renderParameterCard(parameter, data.parameters)
-  ));
+    .map(parameter => renderParameterCard(parameter, data.parameters)));
 
   if (loadChart) await loadParameterChart();
 }
@@ -2327,7 +2399,7 @@ async function loadParameterChart() {
 async function submitManualEntry(e) {
   e.preventDefault();
   const form = e.currentTarget;
-  const pondId = parseInt(document.getElementById("manual-pond-id").value);
+  const pondId = parseInt(document.getElementById("manual-pond-id").value, 10);
   const ammVal = document.getElementById("manual-ammonia").value;
   const doVal = document.getElementById("manual-do").value;
 
@@ -2534,34 +2606,87 @@ async function fetchAdminSystemsAndStaff() {
   if (!sysRes.ok) throw new Error(systems.detail || "Unable to load monitoring systems.");
   if (!staffRes.ok) throw new Error(staff.detail || "Unable to load staff.");
 
-  document.getElementById("systems-list").innerHTML = systems.map(s => `
-    <div class="p-2.5 bg-slate-950 border border-slate-800 rounded flex justify-between items-center">
-      <span class="font-mono font-semibold text-white">${s.system_id_code} <span class="text-slate-400 font-sans font-normal">(${s.monitoring_frequency})</span></span>
-      <span class="text-xs px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">ESP Paired</span>
-    </div>
-  `).join("") || `<p class="text-slate-500">No ESP devices registered.</p>`;
+  const systemsList = document.getElementById("systems-list");
+  if (!systems.length) {
+    const empty = document.createElement("p");
+    empty.className = "text-slate-500";
+    empty.textContent = "No ESP devices registered.";
+    systemsList.replaceChildren(empty);
+  } else {
+    systemsList.replaceChildren(...systems.map(s => {
+      const row = document.createElement("div");
+      row.className = "p-2.5 bg-slate-950 border border-slate-800 rounded flex justify-between items-center";
+
+      const label = document.createElement("span");
+      label.className = "font-mono font-semibold text-white";
+      label.textContent = `${s.system_id_code} `;
+      const freq = document.createElement("span");
+      freq.className = "text-slate-400 font-sans font-normal";
+      freq.textContent = `(${s.monitoring_frequency})`;
+      label.appendChild(freq);
+
+      const badge = document.createElement("span");
+      badge.className = "text-xs px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30";
+      badge.textContent = "ESP Paired";
+
+      row.append(label, badge);
+      return row;
+    }));
+  }
 
   const systemSelect = document.getElementById("new-pond-system");
-  systemSelect.innerHTML = `<option value="">-- None Yet --</option>` +
-    systems.map(system => `<option value="${system.id}">${system.system_id_code}</option>`).join("");
+  systemSelect.replaceChildren();
+  const noneOption = document.createElement("option");
+  noneOption.value = "";
+  noneOption.textContent = "-- None Yet --";
+  systemSelect.appendChild(noneOption);
+  systems.forEach(system => {
+    const option = document.createElement("option");
+    option.value = String(system.id);
+    option.textContent = system.system_id_code;
+    systemSelect.appendChild(option);
+  });
 
   const managerSelect = document.getElementById("new-pond-manager");
   const farmerSelect = document.getElementById("new-pond-farmer");
-  managerSelect.innerHTML = `<option value="">-- Unassigned --</option>`;
-  farmerSelect.innerHTML = `<option value="">-- Unassigned --</option>`;
+  managerSelect.replaceChildren();
+  farmerSelect.replaceChildren();
+  const unassignedManager = document.createElement("option");
+  unassignedManager.value = "";
+  unassignedManager.textContent = "-- Unassigned --";
+  const unassignedFarmer = document.createElement("option");
+  unassignedFarmer.value = "";
+  unassignedFarmer.textContent = "-- Unassigned --";
+  managerSelect.appendChild(unassignedManager);
+  farmerSelect.appendChild(unassignedFarmer);
+
   staff.forEach(person => {
     const option = document.createElement("option");
-    option.value = person.id;
+    option.value = String(person.id);
     option.textContent = `${person.full_name || person.username} (${person.username})`;
     (person.role === "manager" ? managerSelect : farmerSelect).appendChild(option);
   });
 
-  document.getElementById("staff-list").innerHTML = staff.map(person => `
-    <article class="p-3 rounded-lg border border-slate-800 bg-slate-950">
-      <strong class="text-white">${person.full_name || person.username}</strong>
-      <p class="text-xs text-slate-400 mt-1">${person.role} · ${person.username}</p>
-    </article>
-  `).join("") || `<p class="text-slate-500">No staff accounts created.</p>`;
+  const staffList = document.getElementById("staff-list");
+  if (!staff.length) {
+    const empty = document.createElement("p");
+    empty.className = "text-slate-500";
+    empty.textContent = "No staff accounts created.";
+    staffList.replaceChildren(empty);
+  } else {
+    staffList.replaceChildren(...staff.map(person => {
+      const card = document.createElement("article");
+      card.className = "p-3 rounded-lg border border-slate-800 bg-slate-950";
+      const nameEl = document.createElement("strong");
+      nameEl.className = "text-white";
+      nameEl.textContent = person.full_name || person.username;
+      const metaEl = document.createElement("p");
+      metaEl.className = "text-xs text-slate-400 mt-1";
+      metaEl.textContent = `${person.role} · ${person.username}`;
+      card.append(nameEl, metaEl);
+      return card;
+    }));
+  }
 }
 
 async function handleRegisterSystem(event) {
