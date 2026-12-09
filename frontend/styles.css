@@ -4116,3 +4116,23 @@ body {
     transition: none !important;
   }
 }
+
+
+/* ---- Phone fixes (added) ---- */
+
+/* 1. Hidden screens must stay hidden on every screen size */
+#auth-screen.hidden,
+#dashboard-screen.hidden {
+  display: none !important;
+}
+
+/* 2. On phones and small tablets: intro first, sign-in below it */
+@media (max-width: 900px) {
+  #auth-screen .landing-layout {
+    display: flex !important;
+    flex-direction: column;
+    gap: 30px;
+  }
+  #auth-screen .landing-copy { order: 1; }
+  #auth-screen .login-column { order: 2; width: 100%; }
+}
