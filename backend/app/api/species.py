@@ -1,8 +1,9 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.models.species import FishSpecies
+from app.schemas.pond import GrowthStage
 from app.services.species_database import species_reference_catalog
 
 
@@ -31,8 +32,12 @@ def list_species(db: Session = Depends(get_db)):
 
 
 @router.get("/{species_id}/limits")
-def get_species_limits(species_id: str, db: Session = Depends(get_db)):
+def get_species_limits(
+    species_id: str,
+    db: Session = Depends(get_db),
+    growth_stage: GrowthStage = Query("fingerlings"),
+):
     species = db.query(FishSpecies).filter(FishSpecies.id == species_id).first()
     if species is None:
         raise HTTPException(status_code=404, detail="Fish species not found.")
-    return species_reference_catalog(db, species)
+    return species_reference_catalog(db, species, growth_stage)

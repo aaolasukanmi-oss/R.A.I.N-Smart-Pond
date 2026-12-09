@@ -150,7 +150,10 @@ class PondExplanationTests(unittest.TestCase):
         self.assertIn("endangered", explanation["summary"])
         self.assertIn("pH: 7.2 pH", explanation["summary"])
         self.assertTrue(any("40 °C" in issue for issue in explanation["issues"]))
-        self.assertTrue(any("22" in issue and "36" in issue for issue in explanation["issues"]))
+        self.assertTrue(any(
+            "22.96" in issue and "34.72" in issue
+            for issue in explanation["issues"]
+        ))
         self.assertIn(
             "Check the thermometer and shade the pond.",
             explanation["suggestions"],

@@ -9,6 +9,10 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from app.models.species import FishSpecies, SpeciesLimit, SpeciesParameter, SpeciesSource
+from app.services.growth_stage_profiles import (
+    GROWTH_STAGE_PROFILES,
+    adjust_growth_stage_thresholds,
+)
 
 
 SPECIES_DATABASE_FILE = Path(__file__).resolve().parents[2] / "data" / "fish_species_database.json"
@@ -21,7 +25,12 @@ def load_species_database_file() -> dict[str, Any]:
         return json.load(seed_file)
 
 
-def species_reference_catalog(db: Session, species: FishSpecies) -> dict[str, Any]:
+def species_reference_catalog(
+    db: Session,
+    species: FishSpecies,
+    growth_stage: str = "fingerlings",
+) -> dict[str, Any]:
+    stage_profile = GROWTH_STAGE_PROFILES[growth_stage]
     limits = (
         db.query(SpeciesLimit)
         .filter(SpeciesLimit.species_id == species.id)
@@ -42,6 +51,13 @@ def species_reference_catalog(db: Session, species: FishSpecies) -> dict[str, An
             .order_by(SpeciesSource.id)
             .all()
         )
+        safe_min, safe_max, warn_min, warn_max = adjust_growth_stage_thresholds(
+            limit.safe_min,
+            limit.safe_max,
+            limit.warn_min,
+            limit.warn_max,
+            growth_stage,
+        )
         limit_rows.append({
             "species_id": limit.species_id,
             "parameter_id": limit.parameter_id,
@@ -52,10 +68,16 @@ def species_reference_catalog(db: Session, species: FishSpecies) -> dict[str, An
                 "input_source": parameter.input_source,
                 "is_derived": parameter.is_derived,
             },
-            "safe_min": limit.safe_min,
-            "safe_max": limit.safe_max,
-            "warn_min": limit.warn_min,
-            "warn_max": limit.warn_max,
+            "safe_min": safe_min,
+            "safe_max": safe_max,
+            "warn_min": warn_min,
+            "warn_max": warn_max,
+            "stage_adjusted": (
+                safe_min != limit.safe_min
+                or safe_max != limit.safe_max
+                or warn_min != limit.warn_min
+                or warn_max != limit.warn_max
+            ),
             "reference": limit.reference,
             "design_note": limit.design_note,
             "reason_warning": limit.reason_warning,
@@ -83,6 +105,14 @@ def species_reference_catalog(db: Session, species: FishSpecies) -> dict[str, An
             "water_type": species.water_type,
             "is_active": species.is_active,
         },
+        "growth_stage": growth_stage,
+        "growth_stage_label": stage_profile["label"],
+        "growth_stage_size": stage_profile["size"],
+        "stage_profile_note": (
+            "Stage adjustments are conservative project heuristics applied to "
+            "species reference values, not separate source-verified limits. TDS "
+            "and turbidity remain trend-only until their sensors are calibrated."
+        ),
         "limits": limit_rows,
     }
 

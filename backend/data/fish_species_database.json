@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "description": "Fish species reference database for the pond page. One set of limits per species. A pond uses the limits of its species_id. Safe = inside safe range. Warning = outside safe but inside warning range. Danger = outside warning range. Missing or old reading = Incomplete, never Safe.",
+  "description": "Fish species reference database for the pond page. Species limits are adjusted by the pond's growth stage using conservative project sensitivity factors. A pond uses the limits for its species_id and growth_stage. TDS and turbidity remain trend-only until calibrated. Safe = inside safe range. Warning = outside safe but inside warning range. Danger = outside warning range. Missing or old reading = Incomplete, never Safe.",
   "species": [
     {
       "id": "catfish",

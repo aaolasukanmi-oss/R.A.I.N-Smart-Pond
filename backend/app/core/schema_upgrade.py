@@ -12,6 +12,10 @@ SCHEMA_ADDITIONS = {
     },
     "ponds": {
         "species_id": "VARCHAR REFERENCES fish_species(id)",
+        "growth_stage": "VARCHAR NOT NULL DEFAULT 'fingerlings'",
+    },
+    "fish_growth_records": {
+        "species_id": "VARCHAR REFERENCES fish_species(id)",
     },
     "notifications": {
         "reading_source": "VARCHAR",
@@ -21,6 +25,15 @@ SCHEMA_ADDITIONS = {
         "is_demo": "BOOLEAN NOT NULL DEFAULT FALSE",
     },
 }
+
+
+def _ensure_table_exists(connection, table_name: str, ddl: str) -> bool:
+    """Create a table if it does not already exist. Returns True if created."""
+    inspector = inspect(connection)
+    if table_name in inspector.get_table_names():
+        return False
+    connection.execute(text(f"CREATE TABLE {table_name} ({ddl})"))
+    return True
 
 
 def upgrade_sqlite_schema(engine: Engine) -> None:
@@ -60,6 +73,42 @@ def upgrade_sqlite_schema(engine: Engine) -> None:
             ))
             connection.execute(text(
                 "CREATE INDEX IF NOT EXISTS ix_ponds_species_id ON ponds (species_id)"
+            ))
+
+        if "ponds" in tables and "fish_species" in tables:
+            id_column = (
+                "INTEGER PRIMARY KEY AUTOINCREMENT"
+                if connection.dialect.name == "sqlite"
+                else "SERIAL PRIMARY KEY"
+            )
+            _ensure_table_exists(connection, "pond_stockings", f"""
+                id {id_column},
+                pond_id INTEGER NOT NULL REFERENCES ponds(id) ON DELETE CASCADE,
+                species_id VARCHAR NOT NULL REFERENCES fish_species(id),
+                quantity INTEGER NOT NULL DEFAULT 0,
+                average_weight_g FLOAT NOT NULL DEFAULT 0.0,
+                stocking_date TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+            """)
+            connection.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_pond_stockings_pond_id ON pond_stockings (pond_id)"
+            ))
+            connection.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_pond_stockings_species_id ON pond_stockings (species_id)"
+            ))
+            connection.execute(text(
+                "INSERT INTO pond_stockings "
+                "(pond_id, species_id, quantity, average_weight_g, stocking_date, created_at) "
+                "SELECT ponds.id, ponds.species_id, 0, 0.0, "
+                "COALESCE(ponds.registration_date, CURRENT_TIMESTAMP), "
+                "COALESCE(ponds.registration_date, CURRENT_TIMESTAMP) "
+                "FROM ponds "
+                "JOIN fish_species ON fish_species.id = ponds.species_id "
+                "WHERE ponds.species_id IS NOT NULL "
+                "AND NOT EXISTS ("
+                "SELECT 1 FROM pond_stockings "
+                "WHERE pond_stockings.pond_id = ponds.id "
+                "AND pond_stockings.species_id = ponds.species_id)"
             ))
 
         if "fish_reference_ranges" in tables:

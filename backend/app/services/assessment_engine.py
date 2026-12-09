@@ -15,6 +15,10 @@ from app.models.monitoring import (
 )
 from app.models.pond import Farm, Pond
 from app.models.species import SpeciesLimit, SpeciesParameter, SpeciesSource
+from app.services.growth_stage_profiles import (
+    GROWTH_STAGE_PROFILES,
+    adjust_growth_stage_thresholds,
+)
 from app.services.species_database import load_species_database_file
 
 
@@ -102,22 +106,43 @@ def parameter_assessment(
     value: Optional[float],
     unit: str,
     stale: bool = False,
+    growth_stage: str = "fingerlings",
 ) -> dict:
-    safe_range = _format_limit(limit.safe_min, limit.safe_max, unit)
-    warning_range = _format_limit(limit.warn_min, limit.warn_max, unit)
-    if limit.warn_min is None and limit.warn_max is None:
+    safe_min, safe_max, warn_min, warn_max = adjust_growth_stage_thresholds(
+        limit.safe_min,
+        limit.safe_max,
+        limit.warn_min,
+        limit.warn_max,
+        growth_stage,
+    )
+    stage_adjusted = (
+        safe_min != limit.safe_min
+        or safe_max != limit.safe_max
+        or warn_min != limit.warn_min
+        or warn_max != limit.warn_max
+    )
+    warning_reason = limit.reason_warning
+    danger_reason = limit.reason_danger
+    if stage_adjusted:
+        stage_note = (
+            f"Thresholds are stage-adjusted for "
+            f"{GROWTH_STAGE_PROFILES[growth_stage]['label']}."
+        )
+        warning_reason = f"{warning_reason} {stage_note}".strip()
+        danger_reason = f"{danger_reason} {stage_note}".strip()
+    safe_range = _format_limit(safe_min, safe_max, unit)
+    warning_range = _format_limit(warn_min, warn_max, unit)
+    if warn_min is None and warn_max is None:
         danger_range = "No limits"
-    elif limit.warn_min is None:
-        danger_range = f"> {limit.warn_max:g} {unit}".strip()
-    elif limit.warn_max is None:
-        danger_range = f"< {limit.warn_min:g} {unit}".strip()
+    elif warn_min is None:
+        danger_range = f"> {warn_max:g} {unit}".strip()
+    elif warn_max is None:
+        danger_range = f"< {warn_min:g} {unit}".strip()
     else:
-        danger_range = (
-            f"< {limit.warn_min:g} or > {limit.warn_max:g} {unit}"
-        ).strip()
+        danger_range = f"< {warn_min:g} or > {warn_max:g} {unit}".strip()
 
     if all(bound is None for bound in (
-        limit.safe_min, limit.safe_max, limit.warn_min, limit.warn_max
+        safe_min, safe_max, warn_min, warn_max
     )):
         return {
             "status": None,
@@ -126,6 +151,8 @@ def parameter_assessment(
             "danger_range": None,
             "range_used": None,
             "reason": None,
+            "reason_warning": warning_reason,
+            "reason_danger": danger_reason,
         }
     if value is None or stale:
         return {
@@ -135,11 +162,13 @@ def parameter_assessment(
             "danger_range": danger_range,
             "range_used": None,
             "reason": "A current reading is required.",
+            "reason_warning": warning_reason,
+            "reason_danger": danger_reason,
         }
 
     in_safe = (
-        (limit.safe_min is None or value >= limit.safe_min)
-        and (limit.safe_max is None or value <= limit.safe_max)
+        (safe_min is None or value >= safe_min)
+        and (safe_max is None or value <= safe_max)
     )
     if in_safe:
         return {
@@ -149,11 +178,13 @@ def parameter_assessment(
             "danger_range": danger_range,
             "range_used": safe_range,
             "reason": None,
+            "reason_warning": warning_reason,
+            "reason_danger": danger_reason,
         }
 
     in_warning = (
-        (limit.warn_min is None or value >= limit.warn_min)
-        and (limit.warn_max is None or value <= limit.warn_max)
+        (warn_min is None or value >= warn_min)
+        and (warn_max is None or value <= warn_max)
     )
     if in_warning:
         return {
@@ -162,7 +193,9 @@ def parameter_assessment(
             "warning_range": warning_range,
             "danger_range": danger_range,
             "range_used": warning_range,
-            "reason": limit.reason_warning,
+            "reason": warning_reason,
+            "reason_warning": warning_reason,
+            "reason_danger": danger_reason,
         }
     return {
         "status": "Danger",
@@ -170,7 +203,9 @@ def parameter_assessment(
         "warning_range": warning_range,
         "danger_range": danger_range,
         "range_used": danger_range,
-        "reason": limit.reason_danger,
+        "reason": danger_reason,
+        "reason_warning": warning_reason,
+        "reason_danger": danger_reason,
     }
 
 
@@ -288,6 +323,7 @@ def pond_parameter_assessments(
     pond_id: int,
     species_id: Optional[str],
     now: Optional[datetime] = None,
+    growth_stage: str = "fingerlings",
 ) -> list[dict]:
     if species_id is None:
         return []
@@ -308,6 +344,7 @@ def pond_parameter_assessments(
             reading["value"],
             parameter.unit,
             stale=reading["stale"],
+            growth_stage=growth_stage,
         )
         input_method = reading["source_type"]
         if reading["timestamp"] is None:
@@ -343,8 +380,10 @@ def pond_parameter_assessments(
             "danger_range": assessment["danger_range"],
             "range_used": assessment["range_used"],
             "reason": assessment["reason"],
-            "reason_warning": limit.reason_warning,
-            "reason_danger": limit.reason_danger,
+            "growth_stage": growth_stage,
+            "growth_stage_label": GROWTH_STAGE_PROFILES[growth_stage]["label"],
+            "reason_warning": assessment["reason_warning"],
+            "reason_danger": assessment["reason_danger"],
             "suggested_action": limit.suggested_action,
             "reference_text": limit.reference,
             "design_note": limit.design_note,
@@ -361,7 +400,12 @@ def evaluate_pond_health(
     db: Session,
     record_repeated_assessment: bool = True,
 ) -> None:
-    parameters = pond_parameter_assessments(db, pond.id, pond.species_id)
+    parameters = pond_parameter_assessments(
+        db,
+        pond.id,
+        pond.species_id,
+        growth_stage=pond.growth_stage,
+    )
     statuses = [
         parameter["status"]
         for parameter in parameters
