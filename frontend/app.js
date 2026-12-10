@@ -2942,3 +2942,22 @@ async function handleReferenceStageChange() {
     showReferenceLoadError(error);
   }
 }
+
+let consecutivePollFailures = 0;
+
+// Inside statusRefreshTimer:
+try {
+  await refreshStatusViews();
+  await fetchNotifications();
+  consecutivePollFailures = 0;
+  const errorBox = document.getElementById("dashboard-error");
+  errorBox.textContent = "";
+  errorBox.classList.add("hidden");
+} catch (error) {
+  consecutivePollFailures += 1;
+  if (consecutivePollFailures >= 2) {
+    const errorBox = document.getElementById("dashboard-error");
+    errorBox.textContent = "Connection interrupted while refreshing readings. Retrying automatically...";
+    errorBox.classList.remove("hidden");
+  }
+}
