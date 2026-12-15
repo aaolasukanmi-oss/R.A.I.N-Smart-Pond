@@ -9,6 +9,7 @@ let speciesLimitsCache = {};
 let wqChartInstance = null;
 let chartRefreshTimer = null;
 let statusRefreshTimer = null;
+let consecutivePollFailures = 0;
 let deviceStatusLookupSequence = 0;
 let cachedPairDeviceStatus = null;
 const visiblePairingCodes = new Map();
@@ -73,7 +74,15 @@ function switchAuthTab(mode) {
 }
 
 function togglePassword(inputId, btnEl) {
-  const input = document.getElementById(inputId);
+  let input = inputId ? document.getElementById(inputId) : null;
+  if (!input && btnEl && typeof btnEl.closest === "function") {
+    const container = btnEl.closest("div, fieldset, form") || document;
+    input = container.querySelector('input[type="password"], input[type="text"][data-password-toggle], input[data-password]');
+  }
+  if (!input) {
+    input = document.getElementById("login-password")
+      || document.querySelector('input[type="password"], input[data-password]');
+  }
   if (!input) return;
 
   const show = input.type === "password";
@@ -380,6 +389,7 @@ async function loadCurrentUser() {
   document.getElementById("admin-device-panel").classList.toggle("hidden", !isAdmin);
   document.getElementById("admin-existing-management").classList.toggle("hidden", !isAdmin);
 
+  consecutivePollFailures = 0;
   await refreshAllData();
   if (!statusRefreshTimer) {
     statusRefreshTimer = window.setInterval(async () => {
@@ -387,9 +397,16 @@ async function loadCurrentUser() {
       try {
         await refreshStatusViews();
         await fetchNotifications();
-      } catch (error) {
+        consecutivePollFailures = 0;
         const errorBox = document.getElementById("dashboard-error");
-        errorBox.textContent = `Unable to refresh device, pond, and alert status: ${error.message}`;
+        errorBox.textContent = "";
+        errorBox.classList.add("hidden");
+      } catch (error) {
+        consecutivePollFailures += 1;
+        const errorBox = document.getElementById("dashboard-error");
+        errorBox.textContent = consecutivePollFailures >= 2
+          ? "Connection interrupted while refreshing readings. Retrying automatically..."
+          : `Unable to refresh device, pond, and alert status: ${error.message}`;
         errorBox.classList.remove("hidden");
       }
     }, 30000);
@@ -401,6 +418,7 @@ function logout() {
     window.clearInterval(statusRefreshTimer);
     statusRefreshTimer = null;
   }
+  consecutivePollFailures = 0;
   if (chartRefreshTimer !== null) {
     window.clearTimeout(chartRefreshTimer);
     chartRefreshTimer = null;
@@ -2940,24 +2958,5 @@ async function handleReferenceStageChange() {
     await fetchReferences();
   } catch (error) {
     showReferenceLoadError(error);
-  }
-}
-
-let consecutivePollFailures = 0;
-
-// Inside statusRefreshTimer:
-try {
-  await refreshStatusViews();
-  await fetchNotifications();
-  consecutivePollFailures = 0;
-  const errorBox = document.getElementById("dashboard-error");
-  errorBox.textContent = "";
-  errorBox.classList.add("hidden");
-} catch (error) {
-  consecutivePollFailures += 1;
-  if (consecutivePollFailures >= 2) {
-    const errorBox = document.getElementById("dashboard-error");
-    errorBox.textContent = "Connection interrupted while refreshing readings. Retrying automatically...";
-    errorBox.classList.remove("hidden");
   }
 }
