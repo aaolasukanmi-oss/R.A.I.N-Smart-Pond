@@ -1,4 +1,5 @@
 const API_BASE = window.API_BASE || "";
+const STAFF_CREATE_ENDPOINT = "/api/auth/create-staff";
 
 let currentUser = null;
 let isDemoMode = false;
@@ -75,6 +76,13 @@ function showDashboardError(message = "") {
   el.classList.toggle("hidden", !message);
 }
 
+function showDevicesError(message = "") {
+  const el = document.getElementById("devices-error");
+  if (!el) return;
+  el.textContent = message;
+  el.classList.toggle("hidden", !message);
+}
+
 function showDeviceFeedback(message, isError = false) {
   const el = document.getElementById("device-feedback");
   if (!el) return;
@@ -87,6 +95,10 @@ function guardDemoWrite(actionLabel = "modify data") {
   if (!isDemoMode) return false;
   showDeviceFeedback(`Demo Mode is active. Exit Demo Mode to ${actionLabel}.`, true);
   return true;
+}
+
+function formatAlertBadge(type = "") {
+  return String(type).replaceAll("_", " ");
 }
 
 function switchAuthTab(tab) {
@@ -189,22 +201,12 @@ async function handleLogin(event) {
   const password = document.getElementById("login-password")?.value || "";
 
   try {
-    // Attempt 1: JSON (matches current app.js)
-    let res = await fetch(`${API_BASE}/api/auth/login`, {
+    const formBody = new URLSearchParams({ username, password });
+    const res = await fetch(`${API_BASE}/api/auth/login`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username, password })
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: formBody.toString()
     });
-
-    // Attempt 2: Form-encoded OAuth2 style if FastAPI/server rejects JSON with 422
-    if (res.status === 422) {
-      const formBody = new URLSearchParams({ username, password });
-      res = await fetch(`${API_BASE}/api/auth/login`, {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: formBody.toString()
-      });
-    }
 
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -214,7 +216,7 @@ async function handleLogin(event) {
       throw new Error(detail);
     }
 
-    const token = data.token || data.access_token;
+    const token = data.access_token || data.token;
     if (token) localStorage.setItem("sr_token", token);
     isDemoMode = false;
     setHidden("demo-overlay-banner", true);
@@ -227,23 +229,29 @@ async function handleLogin(event) {
     showAuthError(err.message || "Sign in failed");
   }
 }
+
 async function handleAdminRegister(event) {
   event.preventDefault();
   const payload = {
-    username: document.getElementById("reg-username")?.value?.trim(),
+    username: document.getElementById("reg-username")?.value?.trim().toLowerCase(),
     farm_name: document.getElementById("reg-farm")?.value?.trim(),
     password: document.getElementById("reg-password")?.value
   };
-  const res = await fetch(`${API_BASE}/api/auth/register`, {
+  const res = await fetch(`${API_BASE}/api/auth/register-admin`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload)
   });
+  const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    showAuthError("Admin setup failed or endpoint unavailable.");
+    showAuthError(data.detail || `Admin setup failed (${res.status}).`);
     return;
   }
-  showAuthError("");
+  showAuthError(
+    data.recovery_code
+      ? `Admin created. Save this recovery code: ${data.recovery_code}`
+      : ""
+  );
   switchAuthTab("login");
 }
 
@@ -292,13 +300,19 @@ async function fetchPonds() {
 }
 
 async function fetchDevices() {
+  showDevicesError("");
   if (isDemoMode) {
     devices = structuredClone(demoDevices);
-  } else {
-    const res = await fetch(`${API_BASE}/api/devices`, { headers: authHeaders() });
-    if (!res.ok) throw new Error("Failed to load devices");
-    devices = await res.json();
+    renderDevices();
+    return;
   }
+  const res = await fetch(`${API_BASE}/api/devices/`, { headers: authHeaders() });
+  if (!res.ok) {
+    showDevicesError(`Failed to load devices (${res.status}).`);
+    return;
+  }
+  const data = await res.json();
+  devices = Array.isArray(data) ? data : (data.devices || []);
   renderDevices();
 }
 
@@ -311,6 +325,105 @@ async function fetchNotifications() {
     notifications = await res.json();
   }
   renderNotifications();
+}
+
+async function fetchStaff() {
+  const list = document.getElementById("staff-list");
+  if (!list) return;
+  if (isDemoMode) {
+    list.innerHTML = `<p class="text-sm opacity-75">Demo mode: 2 sample operators (Manager, Farmer).</p>`;
+    return;
+  }
+  if (!isAdmin()) {
+    list.innerHTML = `<p class="text-sm opacity-75">Admin privileges required to view staff accounts.</p>`;
+    return;
+  }
+  const res = await fetch(`${API_BASE}/api/ponds/staff`, { headers: authHeaders() });
+  if (!res.ok) {
+    list.innerHTML = `<p class="text-sm text-rose-300">Unable to load staff (${res.status}).</p>`;
+    return;
+  }
+  const staff = await res.json();
+  list.innerHTML = staff.length
+    ? staff.map((s) => `
+        <article class="p-4 rounded-xl border flex items-center justify-between" style="background:var(--rsr-track);border-color:var(--rsr-border)">
+          <div>
+            <div class="font-bold">${s.full_name || s.username}</div>
+            <div class="text-xs opacity-75">@${s.username}</div>
+          </div>
+          <span class="role-badge px-2.5 py-1 rounded-full text-xs uppercase">${s.role}</span>
+        </article>
+      `).join("")
+    : `<p class="text-sm opacity-75">No managers or farmers assigned yet.</p>`;
+}
+
+async function fetchSecurityEvents() {
+  const list = document.getElementById("security-events-list");
+  if (!list) return;
+  if (isDemoMode) {
+    list.innerHTML = `<p class="text-sm opacity-75">Demo mode: no live ingest security events.</p>`;
+    return;
+  }
+  if (!isAdmin()) {
+    list.innerHTML = `<p class="text-sm opacity-75">Admin privileges required to view security events.</p>`;
+    return;
+  }
+  const res = await fetch(`${API_BASE}/api/monitoring/security-events?limit=100`, { headers: authHeaders() });
+  if (!res.ok) {
+    list.innerHTML = `<p class="text-sm text-rose-300">Unable to load security events (${res.status}).</p>`;
+    return;
+  }
+  const events = await res.json();
+  list.innerHTML = events.length
+    ? events.map((ev) => `
+        <article class="notification-card" data-severity="ENDANGERED">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-bold text-sm font-mono">${ev.event_type}</span>
+            <span class="text-xs opacity-75">${ev.time ? new Date(ev.time).toLocaleString() : ""}</span>
+          </div>
+          <p class="text-xs opacity-85 mt-1">${ev.details || ""}</p>
+          <p class="text-xs font-mono opacity-75 mt-1">Device: ${ev.device_id_attempted || "—"} · IP: ${ev.source_ip || "—"}</p>
+        </article>
+      `).join("")
+    : `<p class="text-sm opacity-75">No device security events recorded.</p>`;
+}
+
+async function fetchReferences() {
+  const tbody = document.getElementById("reference-table-body");
+  if (!tbody) return;
+
+  try {
+    const res = await fetch(`${API_BASE}/api/monitoring/references`, { headers: authHeaders() });
+    if (!res.ok) throw new Error("Fallback");
+    const catalog = await res.json();
+    const rows = [];
+
+    for (const entry of catalog) {
+      const speciesName = entry.species?.display_name || entry.species?.common_name || "Species";
+      for (const lim of (entry.limits || [])) {
+        const param = lim.parameter?.label || lim.parameter_id;
+        const unit = lim.parameter?.unit ? ` ${lim.parameter.unit}` : "";
+        const safeText = (lim.safe_min != null || lim.safe_max != null)
+          ? `${lim.safe_min ?? "—"} – ${lim.safe_max ?? "—"}${unit}`
+          : "Reference / Trend";
+        rows.push({ species: speciesName, param, safe: safeText });
+      }
+    }
+
+    if (rows.length) {
+      tbody.innerHTML = rows.map((r) => `
+        <tr>
+          <td class="py-3 px-4 font-semibold">${r.species}</td>
+          <td class="py-3 px-4">${r.param}</td>
+          <td class="py-3 px-4 font-mono">${r.safe}</td>
+        </tr>
+      `).join("");
+      return;
+    }
+  } catch {
+    // Keep existing static reference table when offline or unauthenticated
+  }
+  renderReferences();
 }
 
 function populatePondSelectors() {
@@ -471,10 +584,10 @@ function renderDevices() {
     ? devices.map((d) => `
         <article class="p-4 rounded-xl border flex items-center justify-between" style="background:var(--rsr-track);border-color:var(--rsr-border)">
           <div>
-            <div class="font-mono font-bold">${d.code}</div>
+            <div class="font-mono font-bold">${d.code || d.device_id}</div>
             <div class="text-xs opacity-75">${d.pond_name || "Unassigned"}${isAdmin() ? " · Admin view" : ""}</div>
           </div>
-          <span class="text-xs font-bold">${d.online ? "Online" : "Offline"}</span>
+          <span class="text-xs font-bold">${d.online || d.status === "online" ? "Online" : "Offline"}</span>
         </article>
       `).join("")
     : `<p class="text-sm opacity-75">No devices paired.</p>`;
@@ -519,7 +632,7 @@ function loadParameterChart() {
   const param = document.getElementById("chart-param-select")?.value || "dissolved_oxygen";
   const pond = ponds.find((p) => String(p.id) === String(selectedPondId)) || ponds[0];
   const base = Number(pond?.[param] ?? (param === "ph" ? 7.2 : param === "temp_c" ? 27.8 : 6.4));
-  const series = [-0.4, -0.2, 0.1, -0.1, 0.2, base - base].map((d) => Number((base + d).toFixed(2)));
+  const series = [-0.4, -0.2, 0.1, -0.1, 0.2, 0].map((d) => Number((base + d).toFixed(2)));
 
   if (wqChart) wqChart.destroy();
   wqChart = new Chart(canvas, {
@@ -547,20 +660,65 @@ function loadParameterChart() {
   });
 }
 
-async function submitManualEntry(event) {
+async function handleCreateStaff(event) {
   event.preventDefault();
-  if (guardDemoWrite("save test kit readings")) return;
+  if (guardDemoWrite("create staff accounts")) return;
+  if (!isAdmin()) {
+    showDeviceFeedback("Admin privileges required.", true);
+    return;
+  }
+
   const payload = {
-    pond_id: document.getElementById("manual-pond-id")?.value,
-    ammonia_total: Number(document.getElementById("manual-ammonia")?.value) || null,
-    dissolved_oxygen: Number(document.getElementById("manual-do")?.value) || null
+    full_name: document.getElementById("staff-full-name")?.value?.trim(),
+    username: document.getElementById("staff-username")?.value?.trim().toLowerCase(),
+    password: document.getElementById("staff-password")?.value,
+    role: document.getElementById("staff-role")?.value || "farmer"
   };
-  const res = await fetch(`${API_BASE}/api/readings`, {
+
+  const res = await fetch(`${API_BASE}${STAFF_CREATE_ENDPOINT}`, {
     method: "POST",
     headers: authHeaders(),
     body: JSON.stringify(payload)
   });
-  if (res.ok) await fetchPonds();
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    showDeviceFeedback(data.detail || `Staff creation failed (${res.status}).`, true);
+    return;
+  }
+
+  event.target.reset();
+  showDeviceFeedback("Staff account created.");
+  await fetchStaff();
+}
+
+async function submitManualEntry(event) {
+  event.preventDefault();
+  if (guardDemoWrite("save test kit readings")) return;
+
+  const ammoniaRaw = document.getElementById("manual-ammonia")?.value;
+  const doRaw = document.getElementById("manual-do")?.value;
+  const payload = {
+    pond_id: Number(document.getElementById("manual-pond-id")?.value),
+    ammonia_total: ammoniaRaw === "" ? null : Number(ammoniaRaw),
+    dissolved_oxygen: doRaw === "" ? null : Number(doRaw),
+    is_demo: false
+  };
+
+  const res = await fetch(`${API_BASE}/api/monitoring/ingest/manual`, {
+    method: "POST",
+    headers: authHeaders(),
+    body: JSON.stringify(payload)
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    showDashboardError(data.detail || `Failed to save test kit readings (${res.status}).`);
+    return;
+  }
+
+  showDashboardError("");
+  await refreshAllData();
 }
 
 async function handlePairDevice(event) {
@@ -603,16 +761,23 @@ async function handleRegisterPond(event) {
 
 async function refreshAllData() {
   showDashboardError("");
-  try {
-    await Promise.all([fetchPonds(), fetchDevices(), fetchNotifications()]);
-  } catch (err) {
-    showDashboardError(err.message || "Unable to refresh farm data.");
+  const results = await Promise.allSettled([
+    fetchPonds(),
+    fetchDevices(),
+    fetchNotifications(),
+    fetchStaff(),
+    fetchSecurityEvents()
+  ]);
+  const failed = results.filter((r) => r.status === "rejected");
+  if (failed.length) {
+    showDashboardError("Some farm data could not be refreshed. Check individual sections.");
   }
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
   syncUserHud();
   renderReferences();
+  fetchReferences();
   if (localStorage.getItem("sr_token")) {
     try {
       await loadCurrentUser();
