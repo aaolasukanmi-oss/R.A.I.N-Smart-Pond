@@ -12,6 +12,15 @@ let statusRefreshTimer = null;
 let consecutivePollFailures = 0;
 let deviceStatusLookupSequence = 0;
 let cachedPairDeviceStatus = null;
+const SELECTED_POND_STORAGE_KEY = "selectedPondId";
+let selectedPondId = null;
+let allDevices = [];
+let allNotifications = [];
+let allSecurityEvents = [];
+let notificationsScope = "pond";
+let devicesScope = "pond";
+let securityEventsScope = "pond";
+let pondDetailsRequestSequence = 0;
 const visiblePairingCodes = new Map();
 const ESP_MAC_ADDRESS_PATTERN = /^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/;
 const ESP_CHIP_ID_PATTERN = /^[0-9A-Fa-f]{6,8}$/;
@@ -40,6 +49,15 @@ window.addEventListener("DOMContentLoaded", async () => {
   setupActionFormValidation();
   if (authToken) {
     await loadCurrentUser();
+  }
+});
+
+window.addEventListener("popstate", () => {
+  if (!authToken || !userPonds.length) return;
+  const urlPond = new URLSearchParams(window.location.search).get("pond");
+  const matched = findPondByIdentifier(urlPond);
+  if (matched && String(matched.id) !== String(selectedPondId)) {
+    setSelectedPond(matched.id, { syncUrl: false }).catch(() => {});
   }
 });
 
@@ -433,6 +451,10 @@ function logout() {
   localStorage.removeItem("lcfpwqms_token");
   authToken = null;
   currentUser = null;
+  selectedPondId = null;
+  allDevices = [];
+  allNotifications = [];
+  allSecurityEvents = [];
   document.getElementById("dashboard-screen").classList.add("hidden");
   document.getElementById("auth-screen").classList.remove("hidden");
 }
@@ -473,6 +495,11 @@ function showSection(sectionKey) {
     button.setAttribute("aria-label", "Open navigation menu");
     button.querySelector("span").textContent = "Menu";
   }
+  if (sectionKey === "monitoring" && wqChartInstance) {
+    window.requestAnimationFrame(() => {
+      if (wqChartInstance) wqChartInstance.resize();
+    });
+  }
 }
 
 // ==================== DATA FETCHING & RENDERING ====================
@@ -502,13 +529,184 @@ async function refreshAllData() {
 }
 
 async function refreshStatusViews() {
-  const monitorSelect = document.getElementById("monitor-pond-select");
-  const selectedPondId = monitorSelect.value;
   await fetchPonds(false);
   await fetchDevices();
-  if (selectedPondId && userPonds.some(pond => String(pond.id) === selectedPondId)) {
-    monitorSelect.value = selectedPondId;
+  if (selectedPondId && userPonds.some(pond => String(pond.id) === String(selectedPondId))) {
+    syncPondSelectors(selectedPondId);
     await loadPondDetails(false);
+  }
+}
+
+function getActivePond() {
+  return userPonds.find(pond => String(pond.id) === String(selectedPondId)) || null;
+}
+
+function findPondByIdentifier(identifier) {
+  if (identifier === null || identifier === undefined) return null;
+  const normalized = String(identifier).trim();
+  if (!normalized) return null;
+  return userPonds.find(pond => String(pond.id) === normalized)
+    || userPonds.find(
+      pond => String(pond.pond_id_code || "").trim().toLowerCase() === normalized.toLowerCase()
+    )
+    || null;
+}
+
+function resolveInitialPondId(ponds = userPonds) {
+  if (!ponds.length) return "";
+  const urlPond = new URLSearchParams(window.location.search).get("pond");
+  if (urlPond) {
+    const matchedFromUrl = findPondByIdentifier(urlPond);
+    if (matchedFromUrl) return String(matchedFromUrl.id);
+  }
+  const storedPond = localStorage.getItem(SELECTED_POND_STORAGE_KEY);
+  if (storedPond) {
+    const matchedFromStorage = findPondByIdentifier(storedPond);
+    if (matchedFromStorage) return String(matchedFromStorage.id);
+  }
+  return String(ponds[0].id);
+}
+
+function persistSelectedPond(pond, syncUrl = true) {
+  if (!pond) {
+    selectedPondId = null;
+    localStorage.removeItem(SELECTED_POND_STORAGE_KEY);
+    if (syncUrl) {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has("pond")) {
+        url.searchParams.delete("pond");
+        window.history.replaceState(null, "", url.toString());
+      }
+    }
+    return;
+  }
+
+  selectedPondId = String(pond.id);
+  localStorage.setItem(SELECTED_POND_STORAGE_KEY, selectedPondId);
+  if (syncUrl) {
+    const url = new URL(window.location.href);
+    const pondQueryValue = pond.pond_id_code || selectedPondId;
+    if (url.searchParams.get("pond") !== pondQueryValue) {
+      url.searchParams.set("pond", pondQueryValue);
+      window.history.replaceState(null, "", url.toString());
+    }
+  }
+}
+
+function syncPondSelectors(pondId) {
+  const value = pondId ? String(pondId) : "";
+  [
+    "overview-pond-select",
+    "monitor-pond-select",
+    "manual-pond-id",
+    "device-pond-id"
+  ].forEach(selectId => {
+    const select = document.getElementById(selectId);
+    if (!select) return;
+    if (!value) {
+      select.value = "";
+      return;
+    }
+    if (Array.from(select.options).some(option => option.value === value)) {
+      select.value = value;
+    }
+  });
+}
+
+function clearPondScopedFeedback() {
+  ["manual-entry-form", "device-pair-form"].forEach(formId => {
+    const form = document.getElementById(formId);
+    const message = form?.querySelector("[data-form-message]");
+    if (message) message.remove();
+  });
+  const deviceFeedback = document.getElementById("device-feedback");
+  if (deviceFeedback) {
+    deviceFeedback.textContent = "";
+    deviceFeedback.className = "hidden text-sm";
+  }
+}
+
+function resetMonitoringSection() {
+  document.getElementById("pond-species-name").textContent = "Choose a species";
+  document.getElementById("pond-scientific-name").textContent = "";
+  const pill = document.getElementById("assessment-status-pill");
+  const nextBadge = createStatusBadgeElement("DATA UNAVAILABLE");
+  nextBadge.id = "assessment-status-pill";
+  pill.replaceWith(nextBadge);
+  document.getElementById("assessment-problem").textContent = "Select or register a pond to inspect readings.";
+  document.getElementById("assessment-effect").textContent = "";
+  document.getElementById("assessment-solution-box").classList.add("hidden");
+  document.getElementById("assessment-solution").textContent = "";
+  resetPondExplanation("");
+  const grid = document.getElementById("parameter-cards-grid");
+  const empty = document.createElement("p");
+  empty.className = "monitoring-parameters-empty col-span-full";
+  empty.setAttribute("role", "status");
+  empty.textContent = "Select a registered pond to view its latest parameter readings.";
+  grid.replaceChildren(empty);
+}
+
+async function setSelectedPond(pondIdentifier, options = {}) {
+  const {
+    loadDetails = true,
+    loadChart = true,
+    syncUrl = true,
+    syncReferences = true
+  } = options;
+  const matchedPond = findPondByIdentifier(pondIdentifier)
+    || (userPonds.length ? findPondByIdentifier(resolveInitialPondId(userPonds)) : null);
+  const previousPondId = selectedPondId;
+
+  persistSelectedPond(matchedPond, syncUrl);
+  const nextId = matchedPond ? String(matchedPond.id) : "";
+  syncPondSelectors(nextId);
+
+  if (previousPondId !== nextId) {
+    clearPondScopedFeedback();
+  }
+
+  renderPondHealthTable();
+  renderFarmSetup();
+  renderDevices();
+  renderNotifications();
+  if (currentUser && currentUser.role === "admin") {
+    renderSecurityEvents();
+  }
+
+  if (!matchedPond) {
+    renderOverviewPond(null);
+    resetMonitoringSection();
+    await loadParameterChart();
+    return;
+  }
+
+  if (syncReferences && matchedPond.growth_stage) {
+    const stageSelect = document.getElementById("reference-growth-stage-select");
+    if (
+      stageSelect
+      && stageSelect.options.length > 0
+      && Array.from(stageSelect.options).some(opt => opt.value === matchedPond.growth_stage)
+      && stageSelect.value !== matchedPond.growth_stage
+    ) {
+      stageSelect.value = matchedPond.growth_stage;
+      fetchReferences().catch(() => {});
+    }
+  }
+
+  if (loadDetails) {
+    await loadPondDetails(loadChart);
+  }
+}
+
+async function handlePondSelectorChange(pondId) {
+  const errorBox = document.getElementById("dashboard-error");
+  errorBox.classList.add("hidden");
+  errorBox.textContent = "";
+  try {
+    await setSelectedPond(pondId);
+  } catch (error) {
+    errorBox.textContent = `Unable to load the selected pond: ${error.message}`;
+    errorBox.classList.remove("hidden");
   }
 }
 
@@ -550,7 +748,11 @@ function renderPondHealthTable() {
 
   const rows = filteredPonds.map(pond => {
     const row = document.createElement("tr");
-    row.className = "hover:bg-slate-800/40 transition";
+    const isActivePond = String(pond.id) === String(selectedPondId);
+    row.className = `hover:bg-slate-800/40 transition${isActivePond ? " pond-row-active" : ""}`;
+    if (isActivePond) {
+      row.setAttribute("aria-current", "true");
+    }
 
     const codeCell = document.createElement("td");
     codeCell.className = "py-3.5 px-6 font-mono font-semibold text-white";
@@ -615,7 +817,6 @@ async function fetchPonds(loadSelectedDetails = true) {
   const data = await readJsonResponse(res);
   if (!res.ok) throw new Error(data.detail || "Unable to load ponds.");
   userPonds = data;
-  renderFarmSetup();
 
   // Update KPIs
   document.getElementById("kpi-total").textContent = userPonds.length;
@@ -627,17 +828,11 @@ async function fetchPonds(loadSelectedDetails = true) {
   ).length;
   document.getElementById("kpi-unavailable").textContent = unavailablePondCount > 0 ? unavailablePondCount : "-";
 
-  renderPondHealthTable();
-
   // Populate Pond Dropdowns
   const monitorSelect = document.getElementById("monitor-pond-select");
   const manualSelect = document.getElementById("manual-pond-id");
-  const previousMonitorValue = monitorSelect.value;
   setPondSelectOptions(monitorSelect, userPonds, "No ponds");
   setPondSelectOptions(manualSelect, userPonds, "No ponds");
-  if (previousMonitorValue && userPonds.some(pond => String(pond.id) === previousMonitorValue)) {
-    monitorSelect.value = previousMonitorValue;
-  }
 
   const overviewSelect = document.getElementById("overview-pond-select");
   overviewSelect.replaceChildren();
@@ -654,7 +849,6 @@ async function fetchPonds(loadSelectedDetails = true) {
       option.textContent = `${pond.pond_id_code} — ${pond.name}`;
       overviewSelect.appendChild(option);
     });
-    overviewSelect.value = monitorSelect.value || String(userPonds[0].id);
     overviewSelect.disabled = false;
   }
 
@@ -674,12 +868,14 @@ async function fetchPonds(loadSelectedDetails = true) {
     });
   }
 
-  if (userPonds.length > 0 && loadSelectedDetails) {
-    await loadPondDetails();
-  } else if (userPonds.length === 0) {
-    renderOverviewPond(null);
-    await loadParameterChart();
-  }
+  const targetPondId = selectedPondId && userPonds.some(pond => String(pond.id) === String(selectedPondId))
+    ? String(selectedPondId)
+    : resolveInitialPondId(userPonds);
+  await setSelectedPond(targetPondId, {
+    loadDetails: loadSelectedDetails && userPonds.length > 0,
+    loadChart: true,
+    syncReferences: false
+  });
 }
 
 function renderOverviewPond(data) {
@@ -694,6 +890,8 @@ function renderOverviewPond(data) {
   const stockingSummary = document.getElementById("overview-pond-stock-summary");
   const readingValue = document.getElementById("overview-latest-value");
   const readingMeta = document.getElementById("overview-latest-meta");
+  const growthStageValue = document.getElementById("overview-growth-stage");
+  const growthStageNote = document.getElementById("overview-growth-stage-note");
 
   const supportedStatuses = ["SAFE", "ALERT", "ENDANGERED", "DATA UNAVAILABLE", "Unavailable"];
   const status = data && supportedStatuses.includes(data.health_status)
@@ -751,6 +949,8 @@ function renderOverviewPond(data) {
     readingMeta.textContent = userPonds.length
       ? "Select a pond above to view its latest readings."
       : "Add a pond, then record a test or pair a sensor.";
+    if (growthStageValue) growthStageValue.textContent = "Not recorded";
+    if (growthStageNote) growthStageNote.textContent = "Select a pond to view its configured growth-stage profile.";
     renderOverviewMetrics(null, "");
     renderScaleAndRippleHeroPlaceholder();
     return;
@@ -763,6 +963,16 @@ function renderOverviewPond(data) {
   pondCode.textContent = data.pond_id_code || "POND";
   pondSpecies.textContent = `${pondSpeciesName(data)} · ${growthStageLabel(data.growth_stage)}`;
   stockingSummary.textContent = pondStockingSummary(data);
+  if (growthStageValue) {
+    growthStageValue.textContent = data.growth_stage
+      ? growthStageLabel(data.growth_stage)
+      : "Not recorded";
+  }
+  if (growthStageNote) {
+    growthStageNote.textContent = data.growth_stage
+      ? "Used for species water-quality thresholds."
+      : "No growth-stage profile configured for this pond.";
+  }
   renderOverviewMetrics(
     data.parameters,
     data.pond_name
@@ -773,6 +983,7 @@ function renderOverviewPond(data) {
     "aria-label",
     `Illustrative pond status for ${data.pond_name || data.pond_id_code}: ${status}. Fish behaviour is not detected.`
   );
+  renderScaleAndRippleHero(data);
 
   let latestReading = null;
   let latestTimestamp = Number.NEGATIVE_INFINITY;
@@ -810,8 +1021,6 @@ function renderOverviewPond(data) {
   readingMeta.textContent = latestReading.stale
     ? `⚠ Old sample — retest before relying on it. ${latestReading.parameter_name} · ${sourceLabel} · ${timestampLabel}`
     : `${latestReading.parameter_name} · ${sourceLabel} · ${timestampLabel}`;
-
-  renderScaleAndRippleHero(data);
 }
 
 /* ==================== SCALE & RIPPLE: HELPERS ==================== */
@@ -1159,53 +1368,77 @@ function renderOverviewMetrics(parameters, pondDescription) {
 }
 
 async function selectOverviewPond() {
-  const selectedPondId = document.getElementById("overview-pond-select").value;
-  if (!selectedPondId) {
-    renderOverviewPond(null);
-    return;
-  }
-
-  document.getElementById("monitor-pond-select").value = selectedPondId;
-  const errorBox = document.getElementById("dashboard-error");
-  errorBox.classList.add("hidden");
-  errorBox.textContent = "";
-  try {
-    await loadPondDetails();
-  } catch (error) {
-    errorBox.textContent = `Unable to load the selected pond: ${error.message}`;
-    errorBox.classList.remove("hidden");
-  }
+  const value = document.getElementById("overview-pond-select").value;
+  await handlePondSelectorChange(value);
 }
 
 function inspectOverviewPond() {
-  const selectedPondId = document.getElementById("overview-pond-select").value;
-  if (!selectedPondId) return;
-  inspectPond(Number(selectedPondId));
+  const pondId = selectedPondId || document.getElementById("overview-pond-select").value;
+  if (!pondId) return;
+  inspectPond(Number(pondId));
 }
 
-async function fetchDevices() {
-  const response = await fetch(`${API_BASE}/api/devices/`, {
-    headers: { Authorization: `Bearer ${authToken}` }
-  });
-  const data = await readJsonResponse(response);
-  if (!response.ok) throw new Error(data.detail || "Unable to load devices.");
+function updateScopeButtons(pondBtnId, allBtnId, scope) {
+  const pondBtn = document.getElementById(pondBtnId);
+  const allBtn = document.getElementById(allBtnId);
+  if (pondBtn) {
+    const isPond = scope === "pond";
+    pondBtn.classList.toggle("is-active", isPond);
+    pondBtn.setAttribute("aria-pressed", String(isPond));
+  }
+  if (allBtn) {
+    const isAll = scope === "all";
+    allBtn.classList.toggle("is-active", isAll);
+    allBtn.setAttribute("aria-pressed", String(isAll));
+  }
+}
 
-  document.getElementById("overview-paired-device-count").textContent =
-    data.filter(device => device.pairing_status === "paired").length;
+function setDevicesScope(scope) {
+  devicesScope = scope === "all" ? "all" : "pond";
+  renderDevices();
+}
+
+function renderDevices() {
+  const activePond = getActivePond();
+  const pairedForCount = activePond
+    ? allDevices.filter(device => device.pairing_status === "paired" && String(device.pond_id) === String(activePond.id))
+    : allDevices.filter(device => device.pairing_status === "paired");
+  document.getElementById("overview-paired-device-count").textContent = pairedForCount.length;
+
+  updateScopeButtons("devices-scope-pond", "devices-scope-all", devicesScope);
+
+  const visibleDevices = (devicesScope === "pond" && activePond)
+    ? allDevices.filter(device => String(device.pond_id) === String(activePond.id))
+    : allDevices;
+
+  const scopeNote = document.getElementById("devices-scope-note");
+  if (scopeNote) {
+    scopeNote.textContent = devicesScope === "pond" && activePond
+      ? `Showing ${visibleDevices.length} ${visibleDevices.length === 1 ? "device" : "devices"} paired to ${activePond.pond_id_code} — ${activePond.name}.`
+      : `Showing all ${allDevices.length} farm ${allDevices.length === 1 ? "device" : "devices"} (including unpaired).`;
+  }
 
   const list = document.getElementById("devices-list");
   list.replaceChildren();
-  if (data.length === 0) {
+  if (visibleDevices.length === 0) {
     const empty = document.createElement("p");
     empty.className = "text-slate-500";
-    empty.textContent = currentUser.role === "admin"
-      ? "No devices have been provisioned yet."
-      : "No devices are paired to your ponds yet.";
+    if (devicesScope === "pond" && activePond) {
+      empty.textContent = allDevices.length === 0
+        ? (currentUser.role === "admin"
+          ? "No devices have been provisioned yet."
+          : "No devices are paired to your ponds yet.")
+        : `No devices paired to ${activePond.pond_id_code} yet. Switch to All devices to view unpaired or other ponds' devices.`;
+    } else {
+      empty.textContent = currentUser.role === "admin"
+        ? "No devices have been provisioned yet."
+        : "No devices are paired to your ponds yet.";
+    }
     list.appendChild(empty);
     return;
   }
 
-  data.forEach(device => {
+  visibleDevices.forEach(device => {
     const card = document.createElement("article");
     card.className = "rounded-lg border border-slate-800 bg-slate-950 p-3";
     card.dataset.deviceId = device.device_id;
@@ -1273,6 +1506,17 @@ async function fetchDevices() {
 
     list.appendChild(card);
   });
+}
+
+async function fetchDevices() {
+  const response = await fetch(`${API_BASE}/api/devices/`, {
+    headers: { Authorization: `Bearer ${authToken}` }
+  });
+  const data = await readJsonResponse(response);
+  if (!response.ok) throw new Error(data.detail || "Unable to load devices.");
+
+  allDevices = data;
+  renderDevices();
 }
 
 function pondSpeciesName(pondOrSpeciesId) {
@@ -1646,20 +1890,48 @@ async function fetchReferences() {
   renderFarmSetup();
 }
 
-async function fetchNotifications() {
-  const res = await fetch(`${API_BASE}/api/monitoring/notifications`, {
-    headers: { Authorization: `Bearer ${authToken}` }
-  });
-  const data = await readJsonResponse(res);
-  if (!res.ok) throw new Error(data.detail || "Unable to load notifications.");
-  const notifications = data.filter(
-    item => item.alert_status || !isConductivityParameter(item.affected_parameter)
-  );
-  const unreadCount = notifications.filter(item => !item.is_read).length;
-  document.getElementById("notif-count").textContent = unreadCount;
-  document.getElementById("overview-unread-alert-count").textContent = unreadCount;
+function setNotificationsScope(scope) {
+  notificationsScope = scope === "all" ? "all" : "pond";
+  renderNotifications();
+}
 
-  const recentActivity = notifications[0];
+function isNotificationForPond(item, pondId) {
+  if (!pondId) return false;
+  if (item.pond_id !== null && item.pond_id !== undefined) {
+    return String(item.pond_id) === String(pondId);
+  }
+  if (item.device_id_attempted) {
+    return allDevices.some(
+      device => String(device.pond_id) === String(pondId) && device.device_id === item.device_id_attempted
+    );
+  }
+  return false;
+}
+
+function renderNotifications() {
+  const activePond = getActivePond();
+  const pondNotifications = activePond
+    ? allNotifications.filter(item => isNotificationForPond(item, activePond.id))
+    : allNotifications;
+  const scopedNotifications = (notificationsScope === "pond" && activePond)
+    ? pondNotifications
+    : allNotifications;
+
+  updateScopeButtons("notifications-scope-pond", "notifications-scope-all", notificationsScope);
+
+  const scopeNote = document.getElementById("notifications-scope-note");
+  if (scopeNote) {
+    scopeNote.textContent = notificationsScope === "pond" && activePond
+      ? `Showing alerts for ${activePond.pond_id_code} — ${activePond.name}.`
+      : "Automatic alerts across all ponds and system events.";
+  }
+
+  const scopedUnreadCount = scopedNotifications.filter(item => !item.is_read).length;
+  const activePondUnreadCount = pondNotifications.filter(item => !item.is_read).length;
+  document.getElementById("notif-count").textContent = scopedUnreadCount;
+  document.getElementById("overview-unread-alert-count").textContent = activePondUnreadCount;
+
+  const recentActivity = pondNotifications[0];
   const activityTitle = document.getElementById("overview-recent-activity");
   const activityTime = document.getElementById("overview-recent-activity-time");
   if (recentActivity) {
@@ -1671,18 +1943,24 @@ async function fetchNotifications() {
       ? new Date(timestamp).toLocaleString()
       : "Timestamp unavailable";
   } else {
-    activityTitle.textContent = "No notifications yet";
+    activityTitle.textContent = activePond
+      ? `No notifications for ${activePond.pond_id_code}`
+      : "No notifications yet";
     activityTime.textContent = "Activity appears here when recorded.";
   }
 
   const list = document.getElementById("notifications-list");
-  list.replaceChildren(...notifications.map(item => {
+  list.replaceChildren(...scopedNotifications.map(item => {
     const card = document.createElement("article");
     card.className = "notification-card p-4 rounded-lg border border-slate-800 bg-slate-900";
     card.dataset.severity = item.severity;
     const title = document.createElement("h3");
     title.className = "notification-card-title font-semibold text-white";
-    title.textContent = `${item.severity}: ${item.affected_parameter}`;
+    const itemPond = item.pond_id !== null && item.pond_id !== undefined
+      ? userPonds.find(p => String(p.id) === String(item.pond_id))
+      : null;
+    const pondPrefix = itemPond ? `[${itemPond.pond_id_code}] ` : "";
+    title.textContent = `${pondPrefix}${item.severity}: ${item.affected_parameter}`;
     const details = document.createElement("div");
     details.className = "mt-2 space-y-1 text-sm text-slate-300";
     [
@@ -1727,23 +2005,60 @@ async function fetchNotifications() {
     card.append(title, details);
     return card;
   }));
-  if (notifications.length === 0) {
+  if (scopedNotifications.length === 0) {
     const emptyMessage = document.createElement("p");
     emptyMessage.className = "text-slate-400";
-    emptyMessage.textContent = "No notifications.";
+    emptyMessage.textContent = notificationsScope === "pond" && activePond
+      ? `No notifications for ${activePond.pond_id_code}.`
+      : "No notifications.";
     list.appendChild(emptyMessage);
   }
 }
 
-async function fetchSecurityEvents() {
-  const res = await fetch(`${API_BASE}/api/monitoring/security-events`, {
+async function fetchNotifications() {
+  const res = await fetch(`${API_BASE}/api/monitoring/notifications`, {
     headers: { Authorization: `Bearer ${authToken}` }
   });
   const data = await readJsonResponse(res);
-  if (!res.ok) throw new Error(data.detail || "Unable to load device security events.");
+  if (!res.ok) throw new Error(data.detail || "Unable to load notifications.");
+  allNotifications = data.filter(
+    item => item.alert_status || !isConductivityParameter(item.affected_parameter)
+  );
+  renderNotifications();
+}
 
+function setSecurityEventsScope(scope) {
+  securityEventsScope = scope === "all" ? "all" : "pond";
+  renderSecurityEvents();
+}
+
+function renderSecurityEvents() {
   const list = document.getElementById("security-events-list");
-  const cards = data.map(event => {
+  if (!list) return;
+
+  const activePond = getActivePond();
+  updateScopeButtons("security-scope-pond", "security-scope-all", securityEventsScope);
+
+  const pondDeviceIds = activePond
+    ? new Set(
+      allDevices
+        .filter(device => String(device.pond_id) === String(activePond.id))
+        .map(device => device.device_id)
+    )
+    : new Set();
+
+  const scopedEvents = (securityEventsScope === "pond" && activePond)
+    ? allSecurityEvents.filter(event => event.device_id_attempted && pondDeviceIds.has(event.device_id_attempted))
+    : allSecurityEvents;
+
+  const scopeNote = document.getElementById("security-events-scope-note");
+  if (scopeNote) {
+    scopeNote.textContent = securityEventsScope === "pond" && activePond
+      ? `Showing security events for devices paired to ${activePond.pond_id_code} — ${activePond.name}.`
+      : "Recent unknown device IDs, invalid device keys, and temporary ingest blocks.";
+  }
+
+  const cards = scopedEvents.map(event => {
     const card = document.createElement("article");
     card.className = "notification-card p-4 rounded-lg border border-slate-800 bg-slate-900";
     card.dataset.severity = event.event_type === "ip_blocked" ? "HIGH" : "ALERT";
@@ -1771,10 +2086,23 @@ async function fetchSecurityEvents() {
   if (cards.length === 0) {
     const emptyMessage = document.createElement("p");
     emptyMessage.className = "text-slate-400";
-    emptyMessage.textContent = "No device security events.";
+    emptyMessage.textContent = securityEventsScope === "pond" && activePond
+      ? `No device security events for ${activePond.pond_id_code}.`
+      : "No device security events.";
     cards.push(emptyMessage);
   }
   list.replaceChildren(...cards);
+}
+
+async function fetchSecurityEvents() {
+  const res = await fetch(`${API_BASE}/api/monitoring/security-events`, {
+    headers: { Authorization: `Bearer ${authToken}` }
+  });
+  const data = await readJsonResponse(res);
+  if (!res.ok) throw new Error(data.detail || "Unable to load device security events.");
+
+  allSecurityEvents = data;
+  renderSecurityEvents();
 }
 
 function createStatusBadgeElement(status) {
@@ -2064,9 +2392,8 @@ function renderParameterCard(param, parameters = []) {
 }
 
 async function inspectPond(pondId) {
-  document.getElementById("monitor-pond-select").value = String(pondId);
   showSection("monitoring");
-  await loadPondDetails();
+  await handlePondSelectorChange(pondId);
 }
 
 function resetPondExplanation(pondId) {
@@ -2138,8 +2465,9 @@ async function explainSelectedPond() {
 }
 
 async function loadPondDetails(loadChart = true) {
-  const pondId = document.getElementById("monitor-pond-select").value;
+  const pondId = selectedPondId || document.getElementById("monitor-pond-select").value;
   if (!pondId) return;
+  const requestSeq = ++pondDetailsRequestSequence;
   const explanationCard = document.getElementById("pond-explanation-card");
   if (explanationCard.dataset.pondId !== String(pondId)) {
     resetPondExplanation(pondId);
@@ -2154,11 +2482,14 @@ async function loadPondDetails(loadChart = true) {
     data = await readJsonResponse(res);
     if (!res.ok) throw new Error(data.detail || "Unable to load pond details.");
   } catch (error) {
-    renderOverviewMetricsError();
+    if (requestSeq === pondDetailsRequestSequence) {
+      renderOverviewMetricsError();
+    }
     throw error;
   }
+  if (requestSeq !== pondDetailsRequestSequence) return;
 
-  document.getElementById("overview-pond-select").value = String(data.pond_id);
+  syncPondSelectors(String(data.pond_id));
   renderOverviewPond(data);
 
   document.getElementById("pond-species-name").textContent =
@@ -2286,9 +2617,13 @@ async function loadParameterChart() {
     clearTimeout(chartRefreshTimer);
     chartRefreshTimer = null;
   }
-  const pondId = document.getElementById("monitor-pond-select").value;
+  const pondId = selectedPondId || document.getElementById("monitor-pond-select").value;
   const emptyMessage = document.getElementById("chart-empty-message");
   if (!pondId) {
+    if (wqChartInstance) {
+      wqChartInstance.destroy();
+      wqChartInstance = null;
+    }
     emptyMessage.textContent = "Select a pond to view its recorded readings.";
     emptyMessage.classList.remove("hidden");
     return;
@@ -2582,6 +2917,7 @@ async function handleCreateDevices(event) {
     `Device ID: ${device.device_id}\nDevice key: ${device.device_key}\nPairing code: ${device.pairing_code}`
   ).join("\n\n");
   document.getElementById("device-credentials").classList.remove("hidden");
+  devicesScope = "all";
   await refreshAfterSavedAction(form, fetchDevices);
 }
 
@@ -2830,7 +3166,8 @@ function renderFarmSetup() {
 
   userPonds.forEach(pond => {
     const card = document.createElement("article");
-    card.className = "rounded-lg border border-slate-700 bg-slate-950/40 p-4";
+    const isActivePond = String(pond.id) === String(selectedPondId);
+    card.className = `rounded-lg border border-slate-700 bg-slate-950/40 p-4${isActivePond ? " pond-setup-active" : ""}`;
     const title = document.createElement("h4");
     title.className = "font-bold text-white";
     title.textContent = `${pond.pond_id_code} — ${pond.name}`;

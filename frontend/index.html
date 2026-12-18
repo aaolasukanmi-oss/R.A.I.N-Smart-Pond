@@ -856,7 +856,7 @@
   <aside class="w-full md:w-64 bg-slate-900 border-b md:border-b-0 md:border-r border-slate-800 flex flex-col justify-between">
     <div>
       <div class="p-6 border-b border-slate-800">
-        <div class="flex items-center justify-between">
+        <div class="sidebar-brand-row flex items-center justify-between gap-2 flex-wrap">
           <div class="dashboard-brand">
             <span class="brand-mark" aria-hidden="true">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
@@ -865,7 +865,7 @@
             </span>
             <span class="dashboard-brand-name">R.A.I.N.<small>Smart Pond</small></span>
           </div>
-          <div class="flex items-center gap-2">
+          <div class="flex items-center gap-2 shrink-0">
             <span id="user-role-badge" class="px-2.5 py-0.5 text-xs font-bold uppercase rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
               ADMIN
             </span>
@@ -938,7 +938,7 @@
           <h3 id="overview-pond-title">The Living Pond</h3>
           <p>Explore a status-led view of a pond using its latest saved assessment and readings.</p>
           <label for="overview-pond-select">Pond in focus</label>
-          <select id="overview-pond-select" onchange="selectOverviewPond()">
+          <select id="overview-pond-select" onchange="handlePondSelectorChange(this.value)">
             <option value="">Loading ponds...</option>
           </select>
           <p id="overview-pond-stock-summary" class="mt-2 text-sm text-slate-400" aria-live="polite">Stocking details are unavailable.</p>
@@ -987,8 +987,8 @@
           </article>
           <article>
             <span>Growth-stage profile</span>
-            <strong>Not recorded</strong>
-            <p>The current pond profile has no life-stage field.</p>
+            <strong id="overview-growth-stage">Not recorded</strong>
+            <p id="overview-growth-stage-note">Select a pond to view its configured growth-stage profile.</p>
           </article>
           <article>
             <span>Recent activity</span>
@@ -1109,7 +1109,7 @@
         </div>
         <div class="flex items-center gap-3">
           <label for="monitor-pond-select" class="text-xs font-semibold uppercase text-slate-400">Select Pond:</label>
-          <select id="monitor-pond-select" onchange="loadPondDetails()" class="px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-sm text-white">
+          <select id="monitor-pond-select" onchange="handlePondSelectorChange(this.value)" class="px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-sm text-white">
           </select>
         </div>
       </div>
@@ -1251,7 +1251,7 @@
           <form id="manual-entry-form" onsubmit="submitManualEntry(event)" class="space-y-4">
             <div>
               <label for="manual-pond-id" class="block text-xs font-semibold uppercase text-slate-400 mb-1">Target Pond</label>
-              <select id="manual-pond-id" required class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-white"></select>
+              <select id="manual-pond-id" required onchange="handlePondSelectorChange(this.value)" class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-white"></select>
             </div>
             <div>
               <label for="manual-ammonia" class="block text-xs font-semibold uppercase text-slate-400 mb-1">Ammonia, total (mg/L)</label>
@@ -1296,7 +1296,7 @@
             </div>
             <div>
               <label for="device-pond-id" class="block text-xs font-semibold uppercase text-slate-400 mb-1">Pond</label>
-              <select id="device-pond-id" name="pond_id" required
+              <select id="device-pond-id" name="pond_id" required onchange="handlePondSelectorChange(this.value)"
                 class="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-sm text-white">
                 <option value="">Loading ponds...</option>
               </select>
@@ -1309,7 +1309,16 @@
         </div>
 
         <div class="device-list-card bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-4">
-          <h3 class="font-bold text-white">Your devices</h3>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="font-bold text-white">Your devices</h3>
+              <p id="devices-scope-note" class="text-xs text-slate-400 mt-1">Showing devices for the active pond.</p>
+            </div>
+            <div class="pond-scope-toggle" role="group" aria-label="Device list scope">
+              <button id="devices-scope-pond" type="button" onclick="setDevicesScope('pond')" class="pond-scope-btn is-active" aria-pressed="true">Active pond</button>
+              <button id="devices-scope-all" type="button" onclick="setDevicesScope('all')" class="pond-scope-btn" aria-pressed="false">All devices</button>
+            </div>
+          </div>
           <div id="devices-list" class="space-y-3 text-sm">
             <p class="text-slate-500">Loading devices...</p>
           </div>
@@ -1503,17 +1512,29 @@
 
     <!-- SECTION 7: NOTIFICATIONS -->
     <section id="sec-notifications" class="hidden space-y-6">
-      <div class="notifications-page-header">
-        <h2 class="text-2xl font-bold text-white">Alerts &amp; Notifications</h2>
-        <p class="text-sm text-slate-400">Automatic alerts generated when ponds enter ALERT or ENDANGERED conditions</p>
+      <div class="notifications-page-header flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h2 class="text-2xl font-bold text-white">Alerts &amp; Notifications</h2>
+          <p id="notifications-scope-note" class="text-sm text-slate-400">Automatic alerts generated when ponds enter ALERT or ENDANGERED conditions</p>
+        </div>
+        <div class="pond-scope-toggle" role="group" aria-label="Notification scope">
+          <button id="notifications-scope-pond" type="button" onclick="setNotificationsScope('pond')" class="pond-scope-btn is-active" aria-pressed="true">Active pond</button>
+          <button id="notifications-scope-all" type="button" onclick="setNotificationsScope('all')" class="pond-scope-btn" aria-pressed="false">All ponds</button>
+        </div>
       </div>
       <div id="notifications-list" class="notifications-list space-y-3"></div>
     </section>
 
     <section id="sec-security-events" class="hidden space-y-6">
-      <div class="notifications-page-header">
-        <h2 class="text-2xl font-bold text-white">Device Security Events</h2>
-        <p class="text-sm text-slate-400">Recent unknown device IDs, invalid device keys, and temporary ingest blocks.</p>
+      <div class="notifications-page-header flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h2 class="text-2xl font-bold text-white">Device Security Events</h2>
+          <p id="security-events-scope-note" class="text-sm text-slate-400">Recent unknown device IDs, invalid device keys, and temporary ingest blocks.</p>
+        </div>
+        <div class="pond-scope-toggle" role="group" aria-label="Security events scope">
+          <button id="security-scope-pond" type="button" onclick="setSecurityEventsScope('pond')" class="pond-scope-btn is-active" aria-pressed="true">Active pond</button>
+          <button id="security-scope-all" type="button" onclick="setSecurityEventsScope('all')" class="pond-scope-btn" aria-pressed="false">All events</button>
+        </div>
       </div>
       <div id="security-events-list" class="notifications-list space-y-3"></div>
     </section>
@@ -1523,8 +1544,3 @@
 <script src="app.js"></script>
 </body>
 </html>
-```[cite: 3]
-
-To verify the update on your page:
-1. Save this as `index.html` alongside your updated `app.js`, deploy to Render, and hard-refresh (`Ctrl + Shift + R` or `Cmd + Shift + R`)[cite: 1, 2, 3].
-2. Check that the page renders without layout glitches and that clicking the eye icon next to the password input toggles visibility without throwing `togglePassword is not defined` in the Console[cite: 1, 2, 3].

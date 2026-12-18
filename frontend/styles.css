@@ -3056,6 +3056,73 @@ body {
   color: #B9B2F0 !important;
 }
 
+#dashboard-screen > aside [class*="text-emerald-"] {
+  color: #C8FF2E !important;
+}
+
+#dashboard-screen > aside .sidebar-brand-row {
+  gap: 10px;
+}
+
+#dashboard-screen #user-role-badge {
+  position: relative;
+  z-index: 2;
+  flex-shrink: 0;
+  white-space: nowrap;
+  padding: 4px 10px;
+  color: #1A1450 !important;
+  background: #C8FF2E !important;
+  border: 1px solid #C8FF2E !important;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  line-height: 1.2;
+  box-shadow: 0 4px 12px rgba(8, 4, 39, 0.28);
+}
+
+#dashboard-screen .pond-scope-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  background: #221A5E;
+  border: 1px solid #514890;
+  border-radius: 999px;
+}
+
+#dashboard-screen .pond-scope-btn {
+  min-height: 34px !important;
+  padding: 6px 12px;
+  color: #B9B2F0 !important;
+  background: transparent !important;
+  border: 1px solid transparent !important;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease;
+}
+
+#dashboard-screen .pond-scope-btn:hover {
+  color: #FFF8E7 !important;
+}
+
+#dashboard-screen .pond-scope-btn.is-active {
+  color: #1A1450 !important;
+  background: #C8FF2E !important;
+  border-color: #C8FF2E !important;
+}
+
+#dashboard-screen tr.pond-row-active {
+  background: rgba(200, 255, 46, 0.08) !important;
+}
+
+#dashboard-screen #farm-setup-ponds > article.pond-setup-active {
+  border-color: #C8FF2E !important;
+  box-shadow: 0 0 0 1px rgba(200, 255, 46, 0.45);
+}
+
 #dashboard-screen > aside .nav-btn {
   color: #B9B2F0 !important;
   background: transparent !important;
