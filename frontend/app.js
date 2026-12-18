@@ -187,15 +187,35 @@ async function handleLogin(event) {
   event.preventDefault();
   const username = document.getElementById("login-username")?.value?.trim() || "";
   const password = document.getElementById("login-password")?.value || "";
+
   try {
-    const res = await fetch(`${API_BASE}/api/auth/login`, {
+    // Attempt 1: JSON (matches current app.js)
+    let res = await fetch(`${API_BASE}/api/auth/login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ username, password })
     });
-    if (!res.ok) throw new Error("Invalid credentials");
-    const data = await res.json();
-    if (data.token) localStorage.setItem("sr_token", data.token);
+
+    // Attempt 2: Form-encoded OAuth2 style if FastAPI/server rejects JSON with 422
+    if (res.status === 422) {
+      const formBody = new URLSearchParams({ username, password });
+      res = await fetch(`${API_BASE}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: formBody.toString()
+      });
+    }
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const detail = Array.isArray(data.detail)
+        ? data.detail.map((d) => `${d.loc?.slice(-1)[0] || "field"}: ${d.msg}`).join("; ")
+        : data.detail || data.message || `Login failed (${res.status})`;
+      throw new Error(detail);
+    }
+
+    const token = data.token || data.access_token;
+    if (token) localStorage.setItem("sr_token", token);
     isDemoMode = false;
     setHidden("demo-overlay-banner", true);
     setHidden("demo-mode-indicator", true);
@@ -207,7 +227,6 @@ async function handleLogin(event) {
     showAuthError(err.message || "Sign in failed");
   }
 }
-
 async function handleAdminRegister(event) {
   event.preventDefault();
   const payload = {
