@@ -24,8 +24,17 @@ h1, h2, h3, h4 {
   font-family: "Unbounded", system-ui, sans-serif;
 }
 
-.font-mono {
+/* Tailwind's CDN build is injected after this file, so a bare .font-mono here
+   loses to the framework's own font-mono utility. The extra specificity keeps
+   the dashboard's mono face for readings, timestamps and keys. */
+body .font-mono {
   font-family: "IBM Plex Mono", monospace;
+}
+
+/* Deterministic show/hide: .hidden must beat Tailwind display utilities
+   (flex, grid, block) regardless of which stylesheet the CDN injects last. */
+.hidden {
+  display: none !important;
 }
 
 :focus-visible {
@@ -157,13 +166,45 @@ input::placeholder {
   color: var(--rsr-safe-text);
 }
 
-.demo-toggle[data-active="true"] {
+/* Sticky, never modal: the demo banner reports the read-only lock and owns the
+   exit action without covering the navigation. */
+#demo-overlay-banner .demo-exit-action {
+  text-underline-offset: 2px;
+}
+
+#demo-overlay-banner .demo-exit-action:hover {
+  color: var(--rsr-bg);
+}
+
+/* Signed-out demo entry: clearly visible, never louder than signing in. */
+.landing-demo-cta {
+  background: rgba(200, 255, 46, 0.12);
+  color: var(--rsr-safe);
+  border-color: rgba(200, 255, 46, 0.55);
+}
+
+.landing-demo-cta:hover {
+  background: rgba(200, 255, 46, 0.2);
   border-color: var(--rsr-safe);
 }
 
-.demo-toggle[data-active="true"] .demo-pill {
-  background: var(--rsr-safe);
-  color: var(--rsr-safe-text);
+/* Empty farm: Create pond / Pair device leads, and the sample preview stays a
+   quiet secondary. With live ponds the banner is hidden, so triage leads. */
+.onboarding-secondary-cta {
+  background: transparent;
+  border: 1px solid var(--rsr-border);
+  color: var(--rsr-muted);
+  transition: color 140ms ease, border-color 140ms ease;
+}
+
+.onboarding-secondary-cta:hover {
+  color: var(--rsr-ink);
+  border-color: var(--rsr-muted);
+}
+
+#dashboard-screen[data-demo-state="empty-farm"] .onboarding-banner {
+  border-style: solid;
+  border-color: rgba(200, 255, 46, 0.45);
 }
 
 /* Navigation */
@@ -205,7 +246,7 @@ input::placeholder {
 
 .overview-kpi-strip {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   border-width: 1px;
   border-radius: 18px;
   overflow: hidden;
@@ -220,16 +261,16 @@ input::placeholder {
   border-left: 0;
 }
 
-.overview-kpi p:last-child {
+.overview-kpi p:last-of-type {
   margin-top: 6px;
   font-family: "IBM Plex Mono", monospace;
   font-size: 1.5rem;
   font-weight: 700;
 }
 
-.overview-kpi-safe p:last-child { color: var(--rsr-safe); }
-.overview-kpi-alert p:last-child { color: var(--rsr-warning); }
-.overview-kpi-danger p:last-child { color: var(--rsr-danger); }
+.overview-kpi-safe p:last-of-type { color: var(--rsr-safe); }
+.overview-kpi-alert p:last-of-type { color: var(--rsr-warning); }
+.overview-kpi-danger p:last-of-type { color: var(--rsr-danger); }
 
 .rsr-hero-panel {
   display: grid;
@@ -277,16 +318,774 @@ input::placeholder {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  #dashboard-screen > aside {
+  /* Mobile drawer. The backdrop is one layer (45) and the drawer sits above it
+     (55); both are pinned by id so no utility class can reorder them. The open
+     state is driven by .is-open on the drawer itself, so it never depends on a
+     descendant selector out-ranking Tailwind's -translate-x-full / transform
+     utilities. */
+  #sidebar-overlay {
+    z-index: 45;
+  }
+
+  #sidebar-drawer {
     position: fixed;
     top: 0;
     left: 0;
     bottom: 0;
-    z-index: 50;
+    z-index: 55;
+    width: min(18rem, 86vw);
     transform: translateX(-100%);
+    visibility: hidden;
+    box-shadow: 0 24px 60px rgba(8, 4, 39, 0.55);
+    transition: transform 180ms ease, visibility 180ms ease;
   }
 
-  #dashboard-screen.sidebar-open > aside {
+  #sidebar-drawer.is-open,
+  #dashboard-screen.sidebar-open #sidebar-drawer {
     transform: translateX(0);
+    visibility: visible;
+  }
+}
+
+/* Above 768px the sidebar is an in-flow column again: no fixed panel, no
+   transform, and no leftover z-index fighting the sticky topbar. */
+@media (min-width: 768px) {
+  #sidebar-drawer {
+    position: static;
+    transform: none;
+    visibility: visible;
+    z-index: auto;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Dashboard triage, freshness, quiet empty states and provisioning
+   --------------------------------------------------------------------------- */
+
+.tnum,
+.freshness,
+.pond-metric,
+.chart-legend,
+.overview-kpi p,
+.key-value,
+.step,
+.triage-card-meta {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+.onboarding-banner {
+  padding: 16px 18px;
+  border: 1px dashed var(--rsr-border);
+  border-radius: 18px;
+  background: var(--rsr-track);
+}
+
+.section-note {
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--rsr-muted);
+}
+
+.unit-hint {
+  margin-top: 4px;
+  font-size: 0.7rem;
+  font-family: "IBM Plex Mono", monospace;
+  color: var(--rsr-muted);
+}
+
+#device-feedback,
+#ponds-feedback,
+#staff-feedback,
+#manual-entry-feedback,
+#assignment-feedback,
+#growth-feedback,
+#provision-pair-feedback,
+#devices-error,
+#provision-error {
+  border-radius: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--rsr-border);
+  background: var(--rsr-track);
+}
+
+#devices-error,
+#provision-error {
+  border-color: rgba(255, 79, 154, 0.55);
+  color: #FFB3D1;
+}
+
+#device-feedback.is-ok,
+#ponds-feedback.is-ok,
+#staff-feedback.is-ok,
+#manual-entry-feedback.is-ok,
+#assignment-feedback.is-ok,
+#growth-feedback.is-ok,
+#provision-pair-feedback.is-ok {
+  border-color: rgba(200, 255, 46, 0.45);
+  color: var(--rsr-safe);
+}
+
+#device-feedback.is-error,
+#ponds-feedback.is-error,
+#staff-feedback.is-error,
+#manual-entry-feedback.is-error,
+#assignment-feedback.is-error,
+#growth-feedback.is-error,
+#provision-pair-feedback.is-error {
+  border-color: rgba(255, 79, 154, 0.55);
+  color: #FFB3D1;
+}
+
+#history-feedback {
+  border-top: 1px solid var(--rsr-border);
+  color: var(--rsr-muted);
+}
+
+#history-feedback.is-ok { color: var(--rsr-safe); }
+#history-feedback.is-error { color: #FFB3D1; }
+
+/* Triage strip: the above-the-fold answer to "what needs me right now?" */
+.triage-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+}
+
+.triage-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  text-align: left;
+  background: var(--rsr-plate);
+  border: 1px solid var(--rsr-border);
+  border-left: 4px solid var(--rsr-border);
+  border-radius: 16px;
+  transition: border-color 140ms ease, transform 140ms ease;
+}
+
+.triage-card:hover {
+  transform: translateY(-1px);
+  border-color: var(--rsr-safe);
+}
+
+.triage-card.is-selected {
+  border-color: var(--rsr-safe);
+  background: rgba(200, 255, 46, 0.08);
+}
+
+.triage-card--safe { border-left-color: var(--rsr-safe); }
+.triage-card--alert { border-left-color: var(--rsr-warning); }
+.triage-card--endangered { border-left-color: var(--rsr-danger); }
+.triage-card--stale { border-left-color: var(--rsr-muted); }
+
+.triage-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.triage-card-name {
+  font-size: 0.8125rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.triage-card-meta {
+  font-size: 0.6875rem;
+  font-family: "IBM Plex Mono", monospace;
+  color: var(--rsr-muted);
+}
+
+.freshness {
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--rsr-muted);
+  white-space: nowrap;
+}
+
+.freshness--stale { color: var(--rsr-warning); }
+.freshness--offline { color: var(--rsr-muted); opacity: 0.85; }
+
+.rsr-badge.rsr-state--stale {
+  background: var(--rsr-track);
+  color: var(--rsr-warning);
+  border: 1px solid var(--rsr-warning);
+}
+
+/* ---------------------------------------------------------------------------
+   Freshness vs. safety — two axes that must never be confused
+   --------------------------------------------------------------------------- */
+
+/* Timestamps, counts and ages line up column to column. */
+.tnum,
+.freshness-badge,
+.freshness-note,
+.overview-kpi-stamp,
+.pairing-chip {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+/* A freshness chip never borrows a safety colour for a safety meaning: LIVE is a
+   quiet lime outline, STALE amber, OFFLINE a muted dashed chip. */
+.freshness-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--rsr-border);
+  border-radius: 999px;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.625rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.freshness-badge--live {
+  background: rgba(200, 255, 46, 0.12);
+  color: var(--rsr-safe);
+  border-color: rgba(200, 255, 46, 0.45);
+}
+
+.freshness-badge--stale {
+  background: rgba(255, 177, 59, 0.14);
+  color: var(--rsr-warning);
+  border-color: rgba(255, 177, 59, 0.55);
+}
+
+.freshness-badge--offline {
+  background: var(--rsr-track);
+  color: var(--rsr-muted);
+  border-color: var(--rsr-border);
+  border-style: dashed;
+}
+
+/* The warning that rides beside a SAFE / ALERT / ENDANGERED badge when the
+   readings behind it are stale or missing. */
+.freshness-note {
+  display: inline-block;
+  font-size: 0.625rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.freshness-note--stale { color: var(--rsr-warning); }
+
+.freshness-note--offline,
+.freshness-note--no_data {
+  color: var(--rsr-muted);
+  opacity: 0.9;
+}
+
+/* Stale numbers stay readable, but visibly demoted next to a live reading. */
+.reading--stale { opacity: 0.55; }
+
+/* Pairing (paired / unpaired) is its own axis, separate from connection freshness. */
+.pairing-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px solid var(--rsr-border);
+  border-radius: 999px;
+  background: var(--rsr-plate);
+  font-size: 0.625rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--rsr-ink);
+}
+
+.pairing-chip--unpaired {
+  color: var(--rsr-muted);
+  border-style: dashed;
+  background: transparent;
+}
+
+.triage-card-flags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+/* The Living Pond instrument only animates live telemetry; this is the static
+   fallback for demo mode, stale data and missing readings. */
+.rsr-hero-panel--static .rsr-hero-card {
+  background: var(--rsr-plate);
+  border-style: dashed;
+}
+
+.overview-kpi-freshness p:last-of-type { font-size: 1.25rem; }
+
+.overview-kpi-stamp {
+  margin-top: 2px;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.625rem;
+  color: var(--rsr-muted);
+}
+
+.kpi-freshness--live { color: var(--rsr-safe); }
+.kpi-freshness--stale { color: var(--rsr-warning); }
+
+.kpi-freshness--offline,
+.kpi-freshness--no_data { color: var(--rsr-muted); }
+
+/* Chart controls: one row of timeframe pills, tabs for the secondary view */
+.chart-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--rsr-border);
+  border-radius: 999px;
+  background: var(--rsr-track);
+}
+
+.chart-tab {
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--rsr-muted);
+}
+
+.chart-tab.is-active {
+  background: var(--rsr-safe);
+  color: var(--rsr-safe-text);
+}
+
+.timeframe-pills {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.timeframe-pill {
+  padding: 5px 12px;
+  border: 1px solid var(--rsr-border);
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  font-family: "IBM Plex Mono", monospace;
+  color: var(--rsr-muted);
+}
+
+.timeframe-pill.is-active {
+  border-color: var(--rsr-safe);
+  color: var(--rsr-safe);
+  background: rgba(200, 255, 46, 0.12);
+}
+
+.chart-legend {
+  font-family: "IBM Plex Mono", monospace;
+  color: var(--rsr-muted);
+}
+
+/* Collapsible pond explanation */
+.explain-panel {
+  overflow: hidden;
+}
+
+.explain-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 16px 20px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.explain-summary::-webkit-details-marker {
+  display: none;
+}
+
+.explain-summary::after {
+  content: "▾";
+  margin-left: auto;
+  color: var(--rsr-muted);
+}
+
+.explain-panel[open] .explain-summary::after {
+  content: "▴";
+}
+
+.explain-hint {
+  font-size: 0.7rem;
+  color: var(--rsr-muted);
+}
+
+.explain-body {
+  display: grid;
+  gap: 10px;
+  padding: 14px 20px 18px;
+  border-top: 1px solid var(--rsr-border);
+}
+
+.explain-body ul {
+  display: grid;
+  gap: 6px;
+  padding-left: 18px;
+  list-style: disc;
+  font-size: 0.8125rem;
+}
+
+/* Provisioning stepper + one-time keys */
+.provision-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(8, 4, 39, 0.72);
+}
+
+.provision-card {
+  width: 100%;
+  max-width: 520px;
+  max-height: 90vh;
+  overflow-y: auto;
+  padding: 22px;
+  border-radius: 22px;
+  display: grid;
+  gap: 16px;
+}
+
+.stepper {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--rsr-muted);
+}
+
+.step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--rsr-border);
+  border-radius: 999px;
+}
+
+.step-index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--rsr-track);
+  font-size: 0.65rem;
+}
+
+.step.is-active {
+  color: var(--rsr-ink);
+  border-color: var(--rsr-safe);
+}
+
+.step.is-done {
+  color: var(--rsr-safe);
+  border-color: rgba(200, 255, 46, 0.5);
+}
+
+.step.is-done .step-index {
+  background: var(--rsr-safe);
+  color: var(--rsr-safe-text);
+}
+
+.key-panel {
+  display: grid;
+  gap: 6px;
+  padding: 14px;
+  border: 1px dashed var(--rsr-border);
+  border-radius: 16px;
+  background: var(--rsr-track);
+}
+
+.key-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.75rem;
+}
+
+.key-label {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 0.625rem;
+  font-weight: 700;
+  color: var(--rsr-muted);
+}
+
+.key-value {
+  font-family: "IBM Plex Mono", monospace;
+  font-weight: 700;
+  word-break: break-all;
+}
+
+.key-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.key-actions button {
+  padding: 6px 12px;
+  border: 1px solid var(--rsr-border);
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: 700;
+}
+
+/* Alert filter pills (All / Open / High severity / Security). Each pill is a
+   filled, spaced button with a 34px tap target; the active pill inverts to the
+   accent so the current filter is unmistakable. */
+.filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.filter-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  padding: 7px 16px;
+  border: 1px solid var(--rsr-border);
+  border-radius: 999px;
+  background: var(--rsr-plate);
+  color: var(--rsr-ink);
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.filter-pill:hover {
+  border-color: var(--rsr-safe);
+  color: var(--rsr-safe);
+}
+
+.filter-pill.is-active {
+  background: var(--rsr-safe);
+  border-color: var(--rsr-safe);
+  color: var(--rsr-safe-text);
+}
+
+.filter-pill.is-active:hover {
+  color: var(--rsr-safe-text);
+}
+
+
+/* Save confirmation toast; .hidden still wins while it is dismissed. */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 22px;
+  z-index: 70;
+  transform: translateX(-50%);
+  max-width: min(92vw, 460px);
+  padding: 12px 18px;
+  border-radius: 999px;
+  border: 1px solid var(--rsr-border);
+  background: var(--rsr-plate);
+  color: var(--rsr-ink);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  box-shadow: 0 18px 40px rgba(8, 4, 39, 0.45);
+}
+
+.toast--ok {
+  border-color: rgba(200, 255, 46, 0.55);
+  color: var(--rsr-safe);
+}
+
+.toast--error {
+  border-color: rgba(255, 79, 154, 0.55);
+  color: #FFB3D1;
+}
+
+/* ---------------------------------------------------------------------------
+   Guided setup wizard, probe calibration and sensor sanity warnings
+   --------------------------------------------------------------------------- */
+
+#device-actions-feedback,
+#calib-feedback,
+#wizard-verify-feedback {
+  border-radius: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--rsr-border);
+  background: var(--rsr-track);
+}
+
+#device-actions-feedback.is-ok,
+#calib-feedback.is-ok,
+#wizard-verify-feedback.is-ok {
+  border-color: rgba(200, 255, 46, 0.45);
+  color: var(--rsr-safe);
+}
+
+#device-actions-feedback.is-error,
+#calib-feedback.is-error,
+#wizard-verify-feedback.is-error {
+  border-color: rgba(255, 79, 154, 0.55);
+  color: #FFB3D1;
+}
+
+/* Step 1 and the calibration panel share one responsive field grid. */
+.wizard-grid,
+.calibration-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+}
+
+.calibration-grid {
+  gap: 12px;
+}
+
+.wizard-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Single-action device controls (new pairing code / unpair) stay out of the
+   creation path and sit in their own row under each device. */
+.calibration-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--rsr-border);
+  border-radius: 12px;
+  background: var(--rsr-track);
+}
+
+.calibration-label {
+  font-size: 0.625rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--rsr-muted);
+}
+
+.calibration-dates {
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.6875rem;
+  color: var(--rsr-ink);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+.pair-existing {
+  border-top: 1px solid var(--rsr-border);
+  padding-top: 8px;
+}
+
+.pair-existing .explain-summary {
+  padding: 10px 0;
+}
+
+/* A sanity warning is a DATA-QUALITY verdict. The dashed border and hatching
+   keep it clearly apart from the solid SAFE / ALERT / ENDANGERED badges, so an
+   impossible number can never be read as a confirmed pond alert. */
+.sanity-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px dashed var(--rsr-warning);
+  border-radius: 6px;
+  background:
+    repeating-linear-gradient(135deg, rgba(255, 177, 59, 0.18) 0 6px, transparent 6px 12px),
+    var(--rsr-track);
+  color: var(--rsr-warning);
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.5625rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: normal;
+  font-variant-numeric: tabular-nums;
+}
+
+.sanity-badge--impossible {
+  border-color: var(--rsr-danger);
+  color: #FFB3D1;
+  background:
+    repeating-linear-gradient(135deg, rgba(255, 79, 154, 0.2) 0 6px, transparent 6px 12px),
+    var(--rsr-track);
+}
+
+.sanity-note {
+  font-size: 0.6875rem;
+  line-height: 1.45;
+  color: var(--rsr-muted);
+}
+
+.sanity-warning {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px dashed var(--rsr-warning);
+  border-radius: 14px;
+  background: var(--rsr-track);
+}
+
+.sanity-warning-row {
+  display: grid;
+  gap: 4px;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--rsr-ink);
+}
+
+/* The confirmation gate: an out-of-bounds reading is never saved silently. */
+.sanity-confirm {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px dashed var(--rsr-warning);
+  border-radius: 12px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--rsr-warning);
+  cursor: pointer;
+}
+
+.sanity-confirm input {
+  margin-top: 2px;
+  accent-color: var(--rsr-warning);
+}
+
+.notification-card[data-severity="SANITY"] {
+  border-left-color: var(--rsr-warning);
+  border-left-style: dashed;
+}
+
+@media (max-width: 640px) {
+  .calibration-row {
+    align-items: flex-start;
+    flex-direction: column;
   }
 }

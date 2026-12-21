@@ -39,8 +39,8 @@
         <a class="landing-cta inline-flex items-center gap-2 px-6 py-3 font-bold text-sm" href="#login-form">
           Access Dashboard <span aria-hidden="true">→</span>
         </a>
-        <button type="button" onclick="toggleDemoMode()" class="landing-secondary-cta inline-flex items-center gap-2 px-5 py-3 font-bold text-sm border rounded-full">
-          Preview Demo Farm
+        <button type="button" id="landing-demo-cta" onclick="toggleDemoMode()" class="landing-secondary-cta landing-demo-cta inline-flex items-center gap-2 px-5 py-3 font-bold text-sm border rounded-full">
+          View Demo Farm
         </button>
       </div>
 
@@ -144,7 +144,7 @@
 <div id="dashboard-screen" class="hidden min-h-screen flex flex-col">
   <header class="dash-topbar sticky top-0 z-40 w-full h-16 flex items-center justify-between px-4 sm:px-6 lg:px-8 border-b shrink-0">
     <div class="flex items-center gap-3">
-      <button id="mobile-drawer-toggle" type="button" onclick="toggleSidebarMenu()" class="md:hidden px-3 py-1.5 rounded-lg border text-sm font-bold" aria-label="Toggle navigation">☰</button>
+      <button id="mobile-drawer-toggle" type="button" onclick="toggleSidebarMenu()" class="md:hidden px-3 py-1.5 rounded-lg border text-sm font-bold" aria-label="Toggle navigation" aria-controls="sidebar-drawer" aria-expanded="false">☰</button>
       <div class="dashboard-brand flex items-center gap-2.5">
         <span class="brand-mark w-8 h-8 flex items-center justify-center rounded-full font-bold" aria-hidden="true">≈</span>
         <span class="font-bold text-base sm:text-lg">R.A.I.N. <span class="font-normal">Smart Pond</span></span>
@@ -152,9 +152,6 @@
     </div>
 
     <div class="flex items-center gap-2.5 sm:gap-4">
-      <div id="demo-mode-indicator" class="hidden items-center px-3 py-1 rounded-full border">
-        <span class="text-[10px] font-bold uppercase tracking-wider">Simulated Demo Data</span>
-      </div>
       <span id="user-role-badge-top" class="role-badge px-2.5 py-1 text-[10px] font-extrabold uppercase rounded-full">ADMIN</span>
       <button type="button" onclick="showSection('notifications')" class="relative p-2 rounded-lg border" aria-label="Pond alerts">
         🔔
@@ -176,6 +173,8 @@
           <div class="space-y-1">
             <button type="button" onclick="showSection('monitoring')" data-nav="monitoring" class="nav-btn w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold border">Water Quality &amp; Graphs</button>
             <button type="button" onclick="showSection('manual-entry')" data-nav="manual-entry" class="nav-btn w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold border">Manual Test Entry</button>
+            <button type="button" onclick="showSection('pond-records')" data-nav="pond-records" class="nav-btn w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold border">Growth &amp; History</button>
+
           </div>
         </div>
         <div>
@@ -200,22 +199,19 @@
       </nav>
 
       <div class="p-4 border-t space-y-3">
-        <button type="button" id="demo-toggle" onclick="toggleDemoMode()" class="demo-toggle w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold border" data-active="false">
-          <span>View Demo Farm</span>
-          <span class="demo-pill px-2 py-0.5 rounded-full text-[10px] uppercase">Off</span>
-        </button>
         <div class="px-2">
-          <p id="user-display-name-sidebar" class="text-xs font-bold truncate">Loading user...</p>
-          <p class="text-[10px] uppercase tracking-wider mt-0.5 opacity-75">R.A.I.N. Operator</p>
+          <p id="user-display-name-sidebar" class="text-xs font-bold truncate"></p>
+          <p id="user-role-note" class="text-[10px] uppercase tracking-wider mt-0.5 opacity-75">R.A.I.N. Operator</p>
         </div>
       </div>
     </aside>
 
-    <div id="sidebar-overlay" onclick="toggleSidebarMenu()" class="fixed inset-0 bg-black/60 z-40 hidden md:hidden"></div>
+    <div id="sidebar-overlay" onclick="closeSidebarMenu()" aria-hidden="true" class="fixed inset-0 bg-black/60 z-40 hidden md:hidden"></div>
 
     <main class="flex-1 overflow-y-auto">
-      <div id="demo-overlay-banner" class="hidden sticky top-0 z-30 px-4 py-2 text-center text-xs font-extrabold uppercase tracking-widest">
-        Simulated Demo Data Mode · Write Access Disabled · <button type="button" onclick="toggleDemoMode()" class="underline ml-2">Exit Demo</button>
+      <div id="demo-overlay-banner" role="status" class="hidden sticky top-0 z-30 px-4 py-2 text-center text-xs font-extrabold uppercase tracking-widest">
+        Demo preview · sample data only · edits are disabled
+        <button type="button" id="demo-exit-action" onclick="toggleDemoMode()" class="demo-exit-action underline ml-2">Exit Demo / Sign In</button>
       </div>
 
       <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
@@ -231,6 +227,25 @@
             <button type="button" onclick="refreshAllData()" class="px-4 py-2.5 text-sm font-semibold rounded-full border">Refresh Readings</button>
           </div>
 
+          <div id="onboarding-banner" class="onboarding-banner hidden flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3" role="status">
+            <div>
+              <strong id="onboarding-title" class="block text-sm font-bold">No ponds registered yet</strong>
+              <span id="onboarding-copy" class="block text-xs opacity-80 mt-0.5">Create your first pond or pair a device to start live triage. Sample data stays a read-only preview.</span>
+            </div>
+            <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
+              <button type="button" id="onboarding-primary-cta" onclick="showSection('ponds-manage')" class="cta-primary px-4 py-2 rounded-full text-xs font-bold">Create pond / Pair device</button>
+              <button type="button" id="onboarding-demo-cta" onclick="enableDemoMode()" class="onboarding-secondary-cta px-4 py-2 rounded-full text-xs font-bold">Preview Sample Data (Read-Only)</button>
+            </div>
+          </div>
+
+          <section id="triage-section" class="space-y-3" aria-labelledby="triage-heading">
+            <div class="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-1">
+              <h3 id="triage-heading" class="text-lg font-bold">Needs attention now</h3>
+              <p id="triage-headline" class="text-xs font-semibold opacity-75">Nothing to triage yet</p>
+            </div>
+            <div id="triage-strip" class="triage-strip"></div>
+          </section>
+
           <section id="overview-pond-panel" class="overview-pond-panel">
             <div class="overview-pond-copy space-y-3">
               <span class="overview-eyebrow text-[11px] font-extrabold uppercase tracking-widest">Environmental Snapshot</span>
@@ -238,12 +253,12 @@
               <p class="text-sm opacity-80">Status-led snapshot using the selected pond's latest stored readings.</p>
               <label for="overview-pond-select" class="block text-xs font-bold uppercase tracking-wider pt-1">Pond in focus</label>
               <select id="overview-pond-select" onchange="handlePondSelectorChange(this.value)" class="w-full px-3.5 py-2.5 border rounded-xl text-sm">
-                <option value="">Loading ponds...</option>
+                <option value="">No ponds yet</option>
               </select>
               <div class="overview-status-panel p-4 rounded-2xl border space-y-2">
                 <div class="flex items-center justify-between gap-2">
                   <span class="text-[10px] font-extrabold uppercase tracking-wider opacity-75">Latest Status</span>
-                  <span id="overview-pond-status" class="rsr-badge rsr-state--unavailable px-3 py-1 rounded-full text-xs font-extrabold">UNAVAILABLE</span>
+                  <span id="overview-pond-status" class="rsr-badge rsr-state--unavailable px-3 py-1 rounded-full text-xs font-extrabold">NO POND</span>
                 </div>
                 <p id="overview-pond-status-note" class="text-xs opacity-85">Select or preview a pond to view status notes.</p>
                 <button id="overview-inspect-button" type="button" onclick="showSection('monitoring')" class="px-4 py-2 rounded-full text-xs font-extrabold" disabled>Open pond assessment</button>
@@ -256,12 +271,26 @@
                 <span id="overview-pond-species">Species unavailable</span>
               </div>
               <div class="overview-reading-panel p-4 rounded-2xl mt-auto">
-                <span class="block text-[10px] font-extrabold uppercase tracking-wider opacity-75">Latest recorded reading</span>
+                <div class="flex items-center justify-between gap-2">
+                  <span class="block text-[10px] font-extrabold uppercase tracking-wider opacity-75">Latest recorded reading</span>
+                  <span id="overview-latest-freshness" class="freshness-badge freshness-badge--offline">No data</span>
+                </div>
                 <strong id="overview-latest-value" class="block text-2xl font-mono mt-1">No readings yet</strong>
                 <span id="overview-latest-meta" class="block text-xs opacity-75 mt-0.5">No sensor or test-kit reading available.</span>
+                <span id="overview-last-seen" class="block text-xs opacity-75 mt-1 tnum">Last seen — · heartbeat never</span>
               </div>
             </div>
           </section>
+
+          <details id="explain-pond-details" class="explain-panel panel-card rounded-2xl border" ontoggle="handleExplainToggle(this)">
+            <summary class="explain-summary">
+              <span class="text-sm font-bold">Explain this pond</span>
+              <span id="explain-pond-hint" class="explain-hint">Plain-language reading of the selected pond's status</span>
+            </summary>
+            <div id="explain-pond-body" class="explain-body">
+              <p class="text-sm opacity-75">Select a pond to see its explanation.</p>
+            </div>
+          </details>
 
           <section id="sec-scale-ripple-hero" class="space-y-4">
             <h3 class="text-xl font-bold">Scale &amp; Ripple — Pond Health Instrument</h3>
@@ -278,7 +307,8 @@
             <div class="overview-kpi overview-kpi-safe"><p class="text-[11px] font-bold uppercase">SAFE Ponds</p><p id="kpi-safe">0</p></div>
             <div class="overview-kpi overview-kpi-alert"><p class="text-[11px] font-bold uppercase">ALERT Ponds</p><p id="kpi-alert">0</p></div>
             <div class="overview-kpi overview-kpi-danger"><p class="text-[11px] font-bold uppercase">ENDANGERED</p><p id="kpi-endangered">0</p></div>
-            <div class="overview-kpi"><p class="text-[11px] font-bold uppercase">Data Unavailable</p><p id="kpi-unavailable">0</p></div>
+            <div class="overview-kpi"><p class="text-[11px] font-bold uppercase">STALE Ponds</p><p id="kpi-unavailable">0</p></div>
+            <div class="overview-kpi overview-kpi-freshness"><p class="text-[11px] font-bold uppercase">Last Heartbeat</p><p id="kpi-last-seen">—</p><div id="kpi-last-seen-stamp" class="overview-kpi-stamp tnum">no device heartbeat yet</div></div>
           </div>
 
           <div class="panel-card rounded-2xl border overflow-hidden">
@@ -294,12 +324,13 @@
                     <th class="py-3 px-6">Pond Name</th>
                     <th class="py-3 px-6">Fish Species</th>
                     <th class="py-3 px-6">Stocking / Volume</th>
+                    <th class="py-3 px-6">Freshness</th>
                     <th class="py-3 px-6">Safety Status</th>
                     <th class="py-3 px-6 text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody id="pond-health-table-body" class="divide-y text-sm">
-                  <tr><td colspan="6" class="py-6 text-center">No ponds registered yet.</td></tr>
+                  <tr><td colspan="7" class="py-6 text-center">No ponds registered yet.</td></tr>
                 </tbody>
               </table>
             </div>
@@ -317,15 +348,39 @@
           </div>
           <div id="parameter-cards-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"></div>
           <div class="panel-card p-6 rounded-2xl border">
-            <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
-              <h3 class="font-bold">Water Quality Trend</h3>
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="chart-tabs" role="tablist" aria-label="Chart view">
+                <button type="button" id="chart-tab-trend" role="tab" aria-selected="true" data-chart-tab="trend" onclick="setChartTab('trend')" class="chart-tab is-active">Trend</button>
+                <button type="button" id="chart-tab-correlation" role="tab" aria-selected="false" data-chart-tab="correlation" onclick="setChartTab('correlation')" class="chart-tab">Correlation</button>
+              </div>
               <select id="chart-param-select" onchange="loadParameterChart()" class="px-3 py-2 border rounded-xl text-xs">
-                <option value="dissolved_oxygen">Dissolved Oxygen (mg/L)</option>
-                <option value="ph">pH</option>
-                <option value="temp_c">Temperature (°C)</option>
+                <option value="Dissolved oxygen">Dissolved Oxygen (mg/L)</option>
+                <option value="pH">pH</option>
+                <option value="Temperature">Temperature (°C)</option>
               </select>
             </div>
-            <div class="h-72"><canvas id="wqChart"></canvas></div>
+
+            <div id="chart-trend-panel" class="chart-panel">
+              <div class="flex flex-wrap items-center justify-between gap-3 mt-4 mb-2">
+                <div class="timeframe-pills" role="group" aria-label="Timeframe">
+                  <button type="button" data-timeframe="24h" onclick="setTimeframe('24h')" class="timeframe-pill is-active">24h</button>
+                  <button type="button" data-timeframe="7d" onclick="setTimeframe('7d')" class="timeframe-pill">7d</button>
+                  <button type="button" data-timeframe="30d" onclick="setTimeframe('30d')" class="timeframe-pill">30d</button>
+                </div>
+                <p id="chart-band-legend" class="chart-legend text-[10px] font-bold uppercase tracking-wider"></p>
+              </div>
+              <div class="h-72"><canvas id="wqChart"></canvas></div>
+            </div>
+
+            <div id="chart-correlation-panel" class="chart-panel hidden">
+              <div class="flex flex-wrap items-center justify-between gap-3 mt-4 mb-2">
+                <p class="text-xs opacity-75">Dissolved oxygen against temperature over the same timeframe.</p>
+                <p id="correlation-note" class="chart-legend text-[10px] font-bold uppercase tracking-wider"></p>
+              </div>
+              <div class="h-72"><canvas id="correlationChart"></canvas></div>
+            </div>
+
+            <p id="chart-empty" class="hidden mt-3 text-xs opacity-75"></p>
           </div>
         </section>
 
@@ -338,58 +393,281 @@
               <select id="manual-pond-id" required onchange="handlePondSelectorChange(this.value)" class="w-full px-3.5 py-2.5 border rounded-xl text-sm"></select>
             </div>
             <div>
-              <label for="manual-ammonia" class="block text-xs font-semibold uppercase mb-1.5">Ammonia, total (mg/L)</label>
-              <input type="number" step="0.01" id="manual-ammonia" placeholder="e.g., 0.25" class="w-full px-3.5 py-2.5 border rounded-xl text-sm" />
+              <label for="manual-ammonia" class="block text-xs font-semibold uppercase mb-1.5">Ammonia, total</label>
+              <input type="number" step="0.01" id="manual-ammonia" oninput="previewManualSanity()" placeholder="e.g., 0.25" class="w-full px-3.5 py-2.5 border rounded-xl text-sm" />
+              <p class="unit-hint">mg/L · total ammonia (NH₃ + NH₄⁺) from your test kit</p>
             </div>
             <div>
-              <label for="manual-do" class="block text-xs font-semibold uppercase mb-1.5">Dissolved Oxygen (mg/L)</label>
-              <input type="number" step="0.1" id="manual-do" placeholder="e.g., 6.4" class="w-full px-3.5 py-2.5 border rounded-xl text-sm" />
+              <label for="manual-do" class="block text-xs font-semibold uppercase mb-1.5">Dissolved Oxygen</label>
+              <input type="number" step="0.1" id="manual-do" oninput="previewManualSanity()" placeholder="e.g., 6.4" class="w-full px-3.5 py-2.5 border rounded-xl text-sm" />
+              <p class="unit-hint">mg/L · optional if your kit cannot test DO</p>
             </div>
+            <p class="section-note">Only Ammonia and Dissolved Oxygen can be saved from the test kit. Fill at least one.</p>
+            <div id="manual-sanity-warning" class="sanity-warning hidden" role="alert" aria-live="polite"></div>
+            <label id="manual-sanity-confirm-row" for="manual-confirm-out-of-bounds" class="sanity-confirm hidden">
+              <input type="checkbox" id="manual-confirm-out-of-bounds" />
+              <span>I re-checked this value on a fresh test kit and want to save it anyway. It stays flagged as out-of-bounds.</span>
+            </label>
             <button type="submit" class="cta-primary w-full py-3 font-bold rounded-full text-sm">Save Test Kit Readings</button>
+            <p id="manual-entry-feedback" class="hidden text-sm" role="status"></p>
           </form>
         </section>
 
         <!-- SECTION 4: PONDS & DEVICES -->
         <section id="sec-ponds-manage" class="hidden space-y-6">
-          <h2 class="text-2xl font-bold">Pond &amp; Device Management</h2>
-          <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <form id="device-pair-form" onsubmit="handlePairDevice(event)" class="panel-card p-6 rounded-2xl border space-y-3">
-              <h3 class="font-bold">Pair Device</h3>
-              <input id="pair-device-id" required placeholder="RAIN-A1B2C3" class="w-full px-3.5 py-2.5 border rounded-xl text-sm" />
-              <input id="pairing-code" required placeholder="ABCD-EFGH-JKLM-NPQR" class="w-full px-3.5 py-2.5 border rounded-xl text-sm" />
-              <select id="device-pond-id" required class="w-full px-3.5 py-2.5 border rounded-xl text-sm"></select>
-              <button type="submit" class="cta-primary w-full py-2.5 font-bold rounded-full text-sm">Pair device</button>
-              <p id="device-feedback" class="hidden text-sm" role="status"></p>
-            </form>
-            <div class="panel-card p-6 rounded-2xl border space-y-3">
-              <h3 class="font-bold">Your devices</h3>
-              <div id="devices-list" class="space-y-3 text-sm"></div>
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <h2 class="text-2xl font-bold">Pond &amp; Device Management</h2>
+              <p class="text-sm opacity-80">One guided setup: create a pond, pair hardware, then confirm the first packet.</p>
             </div>
+            <button type="button" onclick="resetProvisionWizard()" class="px-4 py-2.5 text-sm font-bold rounded-full border">Restart setup</button>
           </div>
 
-          <div id="admin-existing-management" class="panel-card p-6 rounded-2xl border">
-            <form id="pond-register-form" onsubmit="handleRegisterPond(event)" class="space-y-3 max-w-xl">
-              <h3 class="font-bold">Register Fish Pond</h3>
-              <input id="new-pond-code" required placeholder="POND-001" class="w-full px-3.5 py-2.5 border rounded-xl text-sm" />
-              <input id="new-pond-name" required placeholder="North Catfish Pond" class="w-full px-3.5 py-2.5 border rounded-xl text-sm" />
-              <select id="new-pond-growth-stage" class="w-full px-3.5 py-2.5 border rounded-xl text-sm">
+          <div id="admin-existing-management" class="panel-card p-6 rounded-2xl border space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
+              <div>
+                <h3 class="font-bold">Guided setup</h3>
+                <p class="section-note">Create or pick a pond, generate one-time hardware keys, then confirm the sensor's first packet.</p>
+              </div>
+              <span id="wizard-readonly-note" class="freshness-note freshness-note--offline hidden">Demo preview · read-only</span>
+            </div>
+
+            <ol class="stepper" aria-label="Setup steps">
+              <li id="provision-step-1" class="step is-active"><span class="step-index">1</span> Create pond</li>
+              <li id="provision-step-2" class="step"><span class="step-index">2</span> Pair hardware</li>
+              <li id="provision-step-3" class="step"><span class="step-index">3</span> Verify packet</li>
+            </ol>
+
+            <section id="provision-panel-1" class="space-y-3">
+              <label for="wizard-pond-choice" class="block text-xs font-semibold uppercase">Pond</label>
+              <select id="wizard-pond-choice" onchange="syncWizardPondChoice()" class="w-full px-3.5 py-2.5 border rounded-xl text-sm"></select>
+              <div id="wizard-new-pond-fields" class="wizard-grid">
+                <input id="wizard-pond-code" placeholder="POND-001" aria-label="New pond ID code" class="w-full px-3.5 py-2.5 border rounded-xl text-sm" />
+                <input id="wizard-pond-name" placeholder="North Catfish Pond" aria-label="New pond name" class="w-full px-3.5 py-2.5 border rounded-xl text-sm" />
+                <select id="wizard-pond-species" aria-label="New pond species" class="w-full px-3.5 py-2.5 border rounded-xl text-sm">
+                  <option value="">Species: assign after saving</option>
+                </select>
+                <select id="wizard-pond-growth-stage" aria-label="New pond growth stage" class="w-full px-3.5 py-2.5 border rounded-xl text-sm">
+                  <option value="fingerlings">Fingerlings</option>
+                  <option value="post_fingerlings">Post-fingerlings</option>
+                  <option value="juveniles">Juveniles</option>
+                  <option value="post_juveniles_melange">Post-juveniles (mixed)</option>
+                  <option value="table_size">Table size</option>
+                  <option value="jumbo_size">Jumbo size</option>
+                  <option value="broodstock">Broodstock</option>
+                  <option value="fry">Fry</option>
+                  <option value="hatchlings_swim_up_fry">Hatchlings / swim-up fry</option>
+                </select>
+              </div>
+              <div class="wizard-actions">
+                <button type="button" id="wizard-step1-next" onclick="handleWizardPondStep()" class="cta-primary px-4 py-2.5 rounded-full text-sm font-bold">Create pond &amp; continue</button>
+              </div>
+              <p id="ponds-feedback" class="hidden text-sm" role="status"></p>
+            </section>
+
+            <section id="provision-panel-2" class="hidden space-y-3">
+              <label for="provision-count" class="block text-xs font-semibold uppercase">How many devices?</label>
+              <input type="number" id="provision-count" min="1" max="10" value="1" class="w-full px-3.5 py-2.5 border rounded-xl text-sm" />
+              <p class="section-note">Device keys and pairing codes are shown once. Copy or download them before pairing — they cannot be retrieved later.</p>
+              <div class="wizard-actions">
+                <button type="button" id="wizard-generate-keys" onclick="generateWizardKeys()" class="cta-primary px-4 py-2.5 rounded-full text-sm font-bold">Generate one-time keys</button>
+              </div>
+              <p id="provision-error" class="hidden text-sm" role="alert"></p>
+              <div id="provision-keys" class="space-y-3"></div>
+
+              <label for="provision-pond-id" class="block text-xs font-semibold uppercase pt-1">Pair to pond</label>
+              <select id="provision-pond-id" class="w-full px-3.5 py-2.5 border rounded-xl text-sm"></select>
+              <div class="wizard-actions">
+                <button type="button" id="wizard-pair-device" onclick="pairWizardDevice()" class="cta-primary px-4 py-2.5 rounded-full text-sm font-bold">Pair device now</button>
+                <button type="button" id="wizard-step2-next" onclick="goToWizardStep(3)" class="px-4 py-2.5 rounded-full text-sm font-bold border">Continue to verification</button>
+              </div>
+              <p class="section-note"><strong>Pairing status</strong> (paired / unpaired) is what the server stores. <strong>Live connection</strong> (online / stale / offline) comes from the last heartbeat, so a paired device can still be dark.</p>
+              <p id="provision-pair-feedback" class="hidden text-sm" role="status"></p>
+            </section>
+
+            <section id="provision-panel-3" class="hidden space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-xs font-bold uppercase tracking-widest opacity-75">First packet</span>
+                <span id="wizard-verify-status" class="freshness-badge freshness-badge--offline">Waiting for first packet</span>
+              </div>
+              <p id="wizard-verify-detail" class="text-sm opacity-85">Waiting for the sensor to send its first packet. This panel re-checks every few seconds.</p>
+              <div class="wizard-actions">
+                <button type="button" id="wizard-check-packet" onclick="checkFirstPacket()" class="cta-primary px-4 py-2.5 rounded-full text-sm font-bold">Check again</button>
+                <button type="button" id="wizard-skip-packet" onclick="skipFirstPacketCheck()" class="px-4 py-2.5 rounded-full text-sm font-bold border">Skip for now</button>
+              </div>
+              <p id="wizard-verify-feedback" class="hidden text-sm" role="status"></p>
+            </section>
+          </div>
+
+          <div class="panel-card p-6 rounded-2xl border space-y-3">
+            <h3 class="font-bold">Your devices</h3>
+            <p id="devices-error" class="hidden text-sm text-rose-300" role="alert"></p>
+            <p id="device-actions-feedback" class="hidden text-sm" role="status"></p>
+            <div id="devices-list" class="space-y-3 text-sm"></div>
+
+            <details id="pair-existing-details" class="pair-existing">
+              <summary class="explain-summary">
+                <span class="text-sm font-bold">Pair a device you already provisioned</span>
+                <span class="explain-hint">Use a device ID and one-time pairing code you saved earlier</span>
+              </summary>
+              <form id="device-pair-form" onsubmit="handlePairDevice(event)" class="space-y-3 pt-1">
+                <label for="pair-device-id" class="block text-xs font-semibold uppercase">Device ID</label>
+                <input id="pair-device-id" required placeholder="RAIN-A1B2C3" class="w-full px-3.5 py-2.5 border rounded-xl text-sm" />
+                <label for="pairing-code" class="block text-xs font-semibold uppercase">One-time pairing code</label>
+                <input id="pairing-code" required placeholder="ABCD-EFGH-JKLM-NPQR" class="w-full px-3.5 py-2.5 border rounded-xl text-sm font-mono" />
+                <label for="device-pond-id" class="block text-xs font-semibold uppercase">Target pond</label>
+                <select id="device-pond-id" required class="w-full px-3.5 py-2.5 border rounded-xl text-sm"></select>
+                <button type="submit" class="cta-primary w-full py-2.5 font-bold rounded-full text-sm">Pair device</button>
+                <p id="device-feedback" class="hidden text-sm" role="status"></p>
+              </form>
+            </details>
+          </div>
+
+          <div id="calibration-panel" class="panel-card p-6 rounded-2xl border space-y-3">
+            <h3 class="font-bold">Probe calibration</h3>
+            <p class="section-note">Local record only. The API has no calibration column yet, so these dates stay in this browser and are unverified until they are persisted.</p>
+            <div class="calibration-grid">
+              <div>
+                <label for="calib-pond-id" class="block text-xs font-semibold uppercase mb-1">Pond</label>
+                <select id="calib-pond-id" onchange="renderCalibrationReadout()" class="w-full px-3.5 py-2.5 border rounded-xl text-sm"></select>
+              </div>
+              <div>
+                <label for="calib-do-last" class="block text-xs font-semibold uppercase mb-1">DO probe last calibrated</label>
+                <input type="date" id="calib-do-last" class="w-full px-3.5 py-2.5 border rounded-xl text-sm tnum" />
+              </div>
+              <div>
+                <label for="calib-ph-last" class="block text-xs font-semibold uppercase mb-1">pH / ammonia kit last calibrated</label>
+                <input type="date" id="calib-ph-last" class="w-full px-3.5 py-2.5 border rounded-xl text-sm tnum" />
+              </div>
+              <div>
+                <label for="calib-interval-days" class="block text-xs font-semibold uppercase mb-1">Re-calibrate every</label>
+                <select id="calib-interval-days" class="w-full px-3.5 py-2.5 border rounded-xl text-sm">
+                  <option value="30">30 days</option>
+                  <option value="60">60 days</option>
+                  <option value="90" selected>90 days</option>
+                </select>
+              </div>
+            </div>
+            <div class="wizard-actions">
+              <button type="button" onclick="saveCalibrationRecord()" class="cta-primary px-4 py-2.5 rounded-full text-sm font-bold">Save local calibration record</button>
+            </div>
+            <p id="calib-feedback" class="hidden text-sm" role="status"></p>
+            <div id="calibration-readout" class="space-y-2 text-sm"></div>
+          </div>
+
+          <div id="pond-assignment-panel" class="panel-card p-6 rounded-2xl border space-y-3">
+            <h3 class="font-bold">Pond assignments</h3>
+            <p class="section-note">Set the stocked species, growth stage, manager, and farmer for a pond.</p>
+            <form id="pond-assignment-form" onsubmit="handleUpdatePondAssignments(event)" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <select id="assign-pond-id" onchange="loadPondAssignmentForm(this.value)" aria-label="Pond to edit" class="w-full px-3.5 py-2.5 border rounded-xl text-sm"></select>
+              <select id="assign-species" aria-label="Assigned species" class="w-full px-3.5 py-2.5 border rounded-xl text-sm"></select>
+              <select id="assign-growth-stage" aria-label="Growth stage" class="w-full px-3.5 py-2.5 border rounded-xl text-sm">
+                <option value="hatchlings_swim_up_fry">Hatchlings / swim-up fry</option>
+                <option value="fry">Fry</option>
                 <option value="fingerlings">Fingerlings</option>
-                <option value="growout">Growout</option>
+                <option value="post_fingerlings">Post-fingerlings</option>
+                <option value="juveniles">Juveniles</option>
+                <option value="post_juveniles_melange">Post-juveniles (mixed)</option>
+                <option value="table_size">Table size</option>
+                <option value="jumbo_size">Jumbo size</option>
+                <option value="broodstock">Broodstock</option>
               </select>
-              <button type="submit" class="cta-primary w-full py-2.5 font-bold rounded-full text-sm">Register Pond</button>
+              <select id="assign-manager" aria-label="Assigned manager" class="w-full px-3.5 py-2.5 border rounded-xl text-sm"></select>
+              <select id="assign-farmer" aria-label="Assigned farmer" class="w-full px-3.5 py-2.5 border rounded-xl text-sm"></select>
+              <button type="submit" class="cta-primary w-full py-2.5 font-bold rounded-full text-sm">Save pond assignments</button>
             </form>
+            <p id="assignment-feedback" class="hidden text-sm" role="status"></p>
           </div>
         </section>
+
+
+        <!-- SECTION: GROWTH & HISTORY -->
+        <section id="sec-pond-records" class="hidden space-y-6">
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <h2 class="text-2xl font-bold">Growth &amp; Historical Records</h2>
+              <p class="text-sm opacity-80">Log sampling weights and feeding rates, then review status transitions.</p>
+            </div>
+            <select id="records-pond-id" onchange="handleRecordsPondChange(this.value)" aria-label="Pond records" class="px-3.5 py-2.5 border rounded-xl text-sm"></select>
+          </div>
+
+          <form id="growth-form" onsubmit="submitGrowthRecord(event)" class="panel-card p-6 rounded-2xl border space-y-3 max-w-xl">
+            <h3 class="font-bold">Fish Growth &amp; Feeding</h3>
+            <div>
+              <label for="growth-average-weight" class="block text-xs font-semibold uppercase mb-1.5">Average weight</label>
+              <input type="number" step="0.1" min="0.1" id="growth-average-weight" required placeholder="e.g., 210" class="w-full px-3.5 py-2.5 border rounded-xl text-sm" />
+              <p class="unit-hint">g per fish · mean of your sample</p>
+            </div>
+            <div>
+              <label for="growth-estimated-count" class="block text-xs font-semibold uppercase mb-1.5">Estimated count</label>
+              <input type="number" step="1" min="1" id="growth-estimated-count" placeholder="e.g., 1450" class="w-full px-3.5 py-2.5 border rounded-xl text-sm" />
+              <p class="unit-hint">fish still in the pond · optional</p>
+            </div>
+            <div>
+              <label for="growth-feeding-rate" class="block text-xs font-semibold uppercase mb-1.5">Feeding rate</label>
+              <input type="number" step="0.01" min="0" id="growth-feeding-rate" placeholder="e.g., 12.5" class="w-full px-3.5 py-2.5 border rounded-xl text-sm" />
+              <p class="unit-hint">kg of feed per day</p>
+            </div>
+            <div>
+              <label for="growth-species" class="block text-xs font-semibold uppercase mb-1.5">Species</label>
+              <select id="growth-species" class="w-full px-3.5 py-2.5 border rounded-xl text-sm"></select>
+            </div>
+            <div>
+              <label for="growth-notes" class="block text-xs font-semibold uppercase mb-1.5">Notes</label>
+              <textarea id="growth-notes" rows="2" placeholder="Optional observations" class="w-full px-3.5 py-2.5 border rounded-xl text-sm"></textarea>
+            </div>
+            <button type="submit" class="cta-primary w-full py-3 font-bold rounded-full text-sm">Save growth record</button>
+            <p id="growth-feedback" class="hidden text-sm" role="status"></p>
+          </form>
+
+          <div class="panel-card rounded-2xl border overflow-hidden">
+            <div class="pond-table-toolbar px-6 py-4 border-b flex items-center justify-between gap-3">
+              <h3 class="font-bold uppercase text-sm">Status transitions</h3>
+              <button type="button" onclick="fetchHistoricalRecords()" class="px-3 py-1.5 rounded-full border text-xs font-bold">Reload</button>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr class="border-b text-xs uppercase">
+                    <th class="py-3 px-6">Detected</th>
+                    <th class="py-3 px-6">Transition</th>
+                    <th class="py-3 px-6">Abnormal parameters</th>
+                    <th class="py-3 px-6">Corrective action</th>
+                  </tr>
+                </thead>
+                <tbody id="historical-records-body" class="divide-y"></tbody>
+              </table>
+            </div>
+            <p id="history-feedback" class="hidden px-6 py-3 text-sm" role="status"></p>
+          </div>
+        </section>
+
 
         <!-- SECTION 5: STAFF -->
         <section id="sec-staff-manage" class="hidden space-y-4">
           <h2 class="text-2xl font-bold">Staff Accounts</h2>
+          <form id="staff-create-form" onsubmit="handleCreateStaff(event)" class="panel-card p-6 rounded-2xl border space-y-3 max-w-xl">
+            <h3 class="font-bold">Create a staff account</h3>
+            <p class="section-note">Managers and farmers only. Username: 5–15 letters, numbers, or underscores.</p>
+            <input id="staff-full-name" required placeholder="Full name" aria-label="Full name" class="w-full px-3.5 py-2.5 border rounded-xl text-sm" />
+            <input id="staff-username" required minlength="5" maxlength="15" pattern="[A-Za-z0-9_]+" placeholder="Username" aria-label="Staff username" class="w-full px-3.5 py-2.5 border rounded-xl text-sm" />
+            <input type="password" id="staff-password" required minlength="6" placeholder="Temporary password (min 6 characters)" aria-label="Temporary password" class="w-full px-3.5 py-2.5 border rounded-xl text-sm" />
+            <select id="staff-role" aria-label="Staff role" class="w-full px-3.5 py-2.5 border rounded-xl text-sm">
+              <option value="farmer">Farmer</option>
+              <option value="manager">Manager</option>
+            </select>
+            <button type="submit" class="cta-primary w-full py-2.5 font-bold rounded-full text-sm">Create staff account</button>
+            <p id="staff-feedback" class="hidden text-sm" role="status"></p>
+          </form>
           <div id="staff-list" class="space-y-3"></div>
         </section>
 
         <!-- SECTION 6: REFERENCES -->
         <section id="sec-references" class="hidden space-y-4">
-          <h2 class="text-2xl font-bold">Fish Database</h2>
+          <div>
+            <h2 class="text-2xl font-bold">Fish Database</h2>
+            <p id="references-note" class="text-xs opacity-75">Reference ranges are read from the fish species database.</p>
+          </div>
           <div class="panel-card rounded-2xl border overflow-x-auto">
             <table class="w-full text-left border-collapse text-sm">
               <thead>
@@ -406,8 +684,20 @@
 
         <!-- SECTION 7: NOTIFICATIONS -->
         <section id="sec-notifications" class="hidden space-y-4">
-          <h2 class="text-2xl font-bold">Pond Alerts</h2>
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <h2 class="text-2xl font-bold">Pond Alerts</h2>
+              <p id="notif-summary" class="text-xs opacity-75">Pond health, sensor, and security alerts in one list.</p>
+            </div>
+            <div class="filter-row" role="group" aria-label="Filter alerts">
+              <button type="button" data-notif-filter="all" onclick="setNotificationFilter('all')" class="filter-pill is-active" aria-pressed="true">All</button>
+              <button type="button" data-notif-filter="open" onclick="setNotificationFilter('open')" class="filter-pill" aria-pressed="false">Open</button>
+              <button type="button" data-notif-filter="high" onclick="setNotificationFilter('high')" class="filter-pill" aria-pressed="false">High severity</button>
+              <button type="button" data-notif-filter="security" onclick="setNotificationFilter('security')" class="filter-pill" aria-pressed="false">Security</button>
+            </div>
+          </div>
           <div id="notifications-list" class="space-y-3"></div>
+
         </section>
 
         <!-- SECTION 8: SECURITY EVENTS -->
@@ -418,7 +708,9 @@
       </div>
     </main>
   </div>
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 </div>
+
 
 <script src="app.js"></script>
 </body>
