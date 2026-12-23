@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import Column, DateTime, Integer, String, Text
+from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, Text
 
 from app.core.database import Base
 
@@ -18,4 +18,6 @@ class SecurityEvent(Base):
     event_type = Column(String, nullable=False, index=True)
     device_id_attempted = Column(String, nullable=True, index=True)
     source_ip = Column(String, nullable=True, index=True)
+    # Farm the attempted device belongs to (None for unprovisioned IDs).
+    farm_id = Column(Integer, ForeignKey("farms.id"), nullable=True, index=True)
     details = Column(Text, nullable=False)

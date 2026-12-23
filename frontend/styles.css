@@ -176,6 +176,25 @@ input::placeholder {
   color: var(--rsr-bg);
 }
 
+/* Cold-start notice: informational, not an alarm. */
+#wake-banner {
+  background: rgba(200, 255, 46, 0.08);
+  border-color: rgba(200, 255, 46, 0.35);
+  color: var(--rsr-ink);
+}
+
+/* Cached snapshot: visibly a remembered reading, never a live verdict. */
+#cached-snapshot-banner {
+  background: rgba(255, 196, 61, 0.1);
+  border-color: rgba(255, 196, 61, 0.5);
+  color: var(--rsr-ink);
+}
+
+#cached-snapshot-age {
+  color: var(--rsr-warning);
+  letter-spacing: 0.04em;
+}
+
 /* Signed-out demo entry: clearly visible, never louder than signing in. */
 .landing-demo-cta {
   background: rgba(200, 255, 46, 0.12);
@@ -1089,3 +1108,290 @@ input::placeholder {
     flex-direction: column;
   }
 }
+
+/* ---------------------------------------------------------------------------
+   Chart corridors, alert lifecycle and alert routing
+   --------------------------------------------------------------------------- */
+
+/* Bands toggle sits beside the legend it controls; it is disabled, never
+   hidden, when the species table has no limit for the parameter. */
+.chart-band-toggle {
+  padding: 4px 10px;
+  border: 1px solid var(--rsr-border);
+  border-radius: 999px;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.625rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--rsr-muted);
+  background: var(--rsr-track);
+}
+
+.chart-band-toggle.is-active {
+  color: var(--rsr-safe);
+  border-color: rgba(200, 255, 46, 0.45);
+  background: rgba(200, 255, 46, 0.12);
+}
+
+.chart-band-toggle:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.chart-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: 10px;
+  font-size: 0.625rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.chart-legend-item--missing { color: var(--rsr-muted); }
+.chart-legend-item--stage { color: var(--rsr-muted); opacity: 0.9; }
+
+.chart-legend-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.chart-legend-swatch--safe { background: rgba(200, 255, 46, 0.45); }
+.chart-legend-swatch--warn { background: rgba(255, 177, 59, 0.4); }
+
+/* Lifecycle is a separate axis from severity: a resolved ENDANGERED alert is
+   still ENDANGERED, it just is not waiting on anyone. */
+.lifecycle-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px solid var(--rsr-border);
+  border-radius: 999px;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.625rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--rsr-muted);
+  background: var(--rsr-track);
+}
+
+.lifecycle-chip--active {
+  color: var(--rsr-danger);
+  border-color: rgba(255, 79, 154, 0.55);
+  background: rgba(255, 79, 154, 0.12);
+}
+
+.lifecycle-chip--acknowledged {
+  color: var(--rsr-safe);
+  border-color: rgba(200, 255, 46, 0.45);
+  background: rgba(200, 255, 46, 0.12);
+}
+
+.lifecycle-chip--snoozed {
+  color: var(--rsr-warning);
+  border-color: rgba(255, 177, 59, 0.55);
+  background: rgba(255, 177, 59, 0.12);
+}
+
+.lifecycle-chip--resolved {
+  color: var(--rsr-muted);
+  border-style: dashed;
+}
+
+.alert-lifecycle-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.lifecycle-action {
+  min-height: 30px;
+  padding: 5px 12px;
+  border: 1px solid var(--rsr-border);
+  border-radius: 999px;
+  background: var(--rsr-track);
+  color: var(--rsr-ink);
+  font-size: 0.6875rem;
+  font-weight: 700;
+}
+
+.lifecycle-action:hover {
+  border-color: var(--rsr-safe);
+  color: var(--rsr-safe);
+}
+
+.snooze-form {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 12px 14px;
+  border: 1px dashed var(--rsr-warning);
+  border-radius: 14px;
+  background: var(--rsr-track);
+}
+
+.snooze-form-title {
+  font-size: 0.6875rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--rsr-warning);
+}
+
+.snooze-form input[type="text"] {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--rsr-border);
+  border-radius: 10px;
+  font-size: 0.75rem;
+}
+
+.snooze-form-error {
+  font-size: 0.6875rem;
+  font-weight: 700;
+  color: #FFB3D1;
+}
+
+.snooze-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.export-btn {
+  min-height: 32px;
+  padding: 6px 14px;
+  border: 1px solid var(--rsr-border);
+  border-radius: 999px;
+  background: var(--rsr-track);
+  color: var(--rsr-ink);
+  font-size: 0.6875rem;
+  font-weight: 700;
+}
+
+.export-btn:hover {
+  border-color: var(--rsr-safe);
+  color: var(--rsr-safe);
+}
+
+/* Alert routing: configuration facts, never secrets. */
+.channel-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+}
+
+.channel-summary-item {
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--rsr-border);
+  border-radius: 12px;
+  background: var(--rsr-track);
+  font-size: 0.6875rem;
+  color: var(--rsr-muted);
+}
+
+.channel-summary-item strong {
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.75rem;
+  color: var(--rsr-ink);
+}
+
+.channel-list {
+  display: grid;
+  gap: 10px;
+}
+
+.channel-row {
+  padding: 12px 14px;
+  border: 1px solid var(--rsr-border);
+  border-left: 4px solid var(--rsr-border);
+  border-radius: 14px;
+  background: var(--rsr-plate);
+}
+
+.channel-row[data-channel] { border-left-color: var(--rsr-muted); }
+
+.channel-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.channel-name {
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+
+.channel-chip {
+  padding: 2px 8px;
+  border: 1px solid var(--rsr-border);
+  border-radius: 999px;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.5625rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.channel-chip--ready {
+  color: var(--rsr-safe);
+  border-color: rgba(200, 255, 46, 0.45);
+  background: rgba(200, 255, 46, 0.12);
+}
+
+.channel-chip--optional {
+  color: var(--rsr-muted);
+  border-style: dashed;
+}
+
+.channel-chip--off {
+  color: var(--rsr-warning);
+  border-color: rgba(255, 177, 59, 0.55);
+}
+
+.channel-detail,
+.channel-meta {
+  margin-top: 6px;
+  font-size: 0.6875rem;
+  line-height: 1.45;
+  color: var(--rsr-muted);
+}
+
+.channel-meta { font-family: "IBM Plex Mono", monospace; }
+
+#alert-channels-feedback {
+  border-radius: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--rsr-border);
+  background: var(--rsr-track);
+}
+
+#alert-channels-feedback.is-ok {
+  border-color: rgba(200, 255, 46, 0.45);
+  color: var(--rsr-safe);
+}
+
+#alert-channels-feedback.is-error {
+  border-color: rgba(255, 79, 154, 0.55);
+  color: #FFB3D1;
+}
+
+#notif-feedback {
+  border-radius: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--rsr-border);
+  background: var(--rsr-track);
+}
+
+#notif-feedback.is-ok { color: var(--rsr-safe); }
+#notif-feedback.is-error { color: #FFB3D1; }

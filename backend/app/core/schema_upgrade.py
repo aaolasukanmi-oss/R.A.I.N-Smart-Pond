@@ -13,6 +13,13 @@ SCHEMA_ADDITIONS = {
     "ponds": {
         "species_id": "VARCHAR REFERENCES fish_species(id)",
         "growth_stage": "VARCHAR NOT NULL DEFAULT 'fingerlings'",
+        # Probe calibration record. DATE / INTEGER / TIMESTAMP are spelled the
+        # way both SQLite and Postgres accept them, and each addition is either
+        # nullable or defaulted so the ALTER succeeds on a table with rows.
+        "do_probe_calibrated_at": "DATE",
+        "kit_calibrated_at": "DATE",
+        "recalibrate_days": "INTEGER NOT NULL DEFAULT 90",
+        "calibration_updated_at": "TIMESTAMP WITH TIME ZONE",
     },
     "fish_growth_records": {
         "species_id": "VARCHAR REFERENCES fish_species(id)",
@@ -23,6 +30,9 @@ SCHEMA_ADDITIONS = {
     },
     "device_readings": {
         "is_demo": "BOOLEAN NOT NULL DEFAULT FALSE",
+    },
+    "security_events": {
+        "farm_id": "INTEGER",
     },
 }
 

@@ -1,5 +1,5 @@
 import secrets
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -12,6 +12,8 @@ from app.models.species import FishSpecies
 from app.schemas.pond import (
     MonitoringSystemCreate,
     MonitoringSystemResponse,
+    PondCalibrationResponse,
+    PondCalibrationUpdate,
     PondCreate,
     PondStockingInput,
     PondUpdate,
@@ -78,6 +80,87 @@ def explain_pond(
     )
 
 
+def _calibration_next_due(calibrated_at: Optional[date], days: int) -> Optional[date]:
+    if calibrated_at is None:
+        return None
+    return calibrated_at + timedelta(days=days)
+
+
+def _calibration_payload(pond: Pond) -> PondCalibrationResponse:
+    """The stored calibration record plus the due dates derived from it."""
+    days = pond.recalibrate_days or 90
+    return PondCalibrationResponse(
+        pond_id=pond.id,
+        do_probe_calibrated_at=pond.do_probe_calibrated_at,
+        kit_calibrated_at=pond.kit_calibrated_at,
+        recalibrate_days=days,
+        calibration_updated_at=pond.calibration_updated_at,
+        do_probe_next_due=_calibration_next_due(pond.do_probe_calibrated_at, days),
+        kit_next_due=_calibration_next_due(pond.kit_calibrated_at, days),
+        is_persisted=True,
+    )
+
+
+def _load_accessible_pond(db: Session, user: User, pond_id: int) -> Pond:
+    """The pond, or a 404. Missing and not-yours answer alike on purpose, so
+    a pond id cannot be probed for existence."""
+    pond = db.query(Pond).filter(Pond.id == pond_id).first()
+    if pond is None or not _can_access_pond(db, user, pond):
+        raise HTTPException(status_code=404, detail="Pond not found.")
+    return pond
+
+
+@router.get("/{pond_id}/calibration", response_model=PondCalibrationResponse)
+def get_pond_calibration(
+    pond_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """The persisted probe calibration record for one pond."""
+    return _calibration_payload(_load_accessible_pond(db, current_user, pond_id))
+
+
+@router.put("/{pond_id}/calibration", response_model=PondCalibrationResponse)
+def update_pond_calibration(
+    pond_id: int,
+    payload: PondCalibrationUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Record when the DO probe and the pH / ammonia kit were last calibrated.
+
+    Same access rule as reading the pond: whoever may see a pond may record its
+    calibration. Omitted fields keep their stored value; an explicit null clears
+    one.
+    """
+    pond = _load_accessible_pond(db, current_user, pond_id)
+    update_data = payload.model_dump(exclude_unset=True)
+    if not update_data:
+        return _calibration_payload(pond)
+
+    # A calibration cannot have happened in the future. One day of tolerance
+    # covers the UTC offset of someone recording today's local date.
+    latest_allowed = datetime.now(timezone.utc).date() + timedelta(days=1)
+    for field in ("do_probe_calibrated_at", "kit_calibrated_at"):
+        value = update_data.get(field)
+        if value is not None and value > latest_allowed:
+            raise HTTPException(
+                status_code=422,
+                detail="Calibration dates cannot be in the future.",
+            )
+
+    if update_data.get("recalibrate_days") is not None:
+        pond.recalibrate_days = update_data["recalibrate_days"]
+    for field in ("do_probe_calibrated_at", "kit_calibrated_at"):
+        if field in update_data:
+            setattr(pond, field, update_data[field])
+    pond.calibration_updated_at = datetime.now(timezone.utc)
+
+    db.commit()
+    db.refresh(pond)
+    return _calibration_payload(pond)
+
+
 def _resolve_pond_species(
     db: Session,
     species_id: Optional[str],
@@ -131,7 +214,7 @@ def _legacy_stocking_entry(species: Optional[FishSpecies]) -> list[PondStocking]
 
 # --- MONITORING SYSTEM ENDPOINTS (Phase 5) ---
 
-@router.post("/systems")
+@router.post("/systems", response_model=MonitoringSystemResponse)
 def register_monitoring_system(
     payload: MonitoringSystemCreate,
     db: Session = Depends(get_db),
@@ -250,9 +333,15 @@ def get_accessible_ponds(
         farm = db.query(Farm).filter(Farm.admin_id == current_user.id).first()
         ponds = db.query(Pond).filter(Pond.farm_id == farm.id).all() if farm else []
     elif current_user.role == "manager":
-        ponds = db.query(Pond).filter(Pond.manager_id == current_user.id).all()
+        ponds = db.query(Pond).filter(
+            Pond.manager_id == current_user.id,
+            Pond.farm_id == current_user.farm_id,
+        ).all()
     elif current_user.role == "farmer":
-        ponds = db.query(Pond).filter(Pond.farmer_id == current_user.id).all()
+        ponds = db.query(Pond).filter(
+            Pond.farmer_id == current_user.id,
+            Pond.farm_id == current_user.farm_id,
+        ).all()
     else:
         ponds = []
 

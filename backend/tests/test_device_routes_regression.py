@@ -517,13 +517,22 @@ class DeviceRoutesRegressionTests(unittest.TestCase):
                 item for item in notifications
                 if item["affected_parameter"] == "Suspicious device activity"
             ]
-            self.assertEqual(len(security_alerts), 1)
-            self.assertEqual(security_alerts[0]["severity"], "HIGH")
-            self.assertIsNone(security_alerts[0]["pond_id"])
-
-            events = get_security_events(100, db, admin)
-            self.assertEqual(len(events), 6)
-            self.assertEqual(events[0]["event_type"], "ip_blocked")
+            # Ingest events are farm-scoped now. An unprovisioned ID belongs to
+            # no farm, so neither the notifications list nor the security-event
+            # log exposes it to this admin (the previous cross-farm leak).
+            self.assertEqual(security_alerts, [])
+            self.assertEqual(get_security_events(100, db, admin), [])
+            # A provisioned device in this farm still surfaces on both surfaces.
+            with self.assertRaises(HTTPException):
+                ingest_sensor_data(
+                    HardwarePayload(system_id_code="RAIN-975C92"),
+                    SimpleNamespace(client=SimpleNamespace(host="198.51.100.21")),
+                    db,
+                    device_key="wrong",
+                )
+            own_events = get_security_events(100, db, admin)
+            self.assertEqual(len(own_events), 1)
+            self.assertEqual(own_events[0]["event_type"], "invalid_device_key")
 
     def test_device_id_threshold_blocks_the_fifth_distinct_source_ip(self):
         with Session(self.engine) as db:
@@ -766,3 +775,128 @@ class DeviceRoutesRegressionTests(unittest.TestCase):
         )
         self.assertEqual(integer_schema["minimum"], 1)
         self.assertEqual(integer_schema["maximum"], 43200)
+
+    def test_ingest_rejects_mismatched_declared_device_or_pond(self):
+        test_device_key = secrets.token_urlsafe(24)
+        with Session(self.engine) as db:
+            device = db.get(Device, "RAIN-975C92")
+            device.device_key_hash = hashlib.sha256(test_device_key.encode("utf-8")).hexdigest()
+            device.status = "paired"
+            device.pond_id = self.pond_id
+            device.farm_id = self.farm_id
+            device.paired_at = datetime.now(timezone.utc)
+            db.commit()
+
+            with self.assertRaises(HTTPException) as wrong_device:
+                ingest_sensor_data(
+                    HardwarePayload(system_id_code="RAIN-975C92", temperature=28.0),
+                    SimpleNamespace(client=SimpleNamespace(host="127.0.0.9")),
+                    db,
+                    device_key=test_device_key,
+                    declared_pond_id=self.pond_id,
+                    declared_device_id="RAIN-OTHER",
+                )
+            self.assertEqual(wrong_device.exception.status_code, 403)
+
+            with self.assertRaises(HTTPException) as wrong_pond:
+                ingest_sensor_data(
+                    HardwarePayload(system_id_code="RAIN-975C92", temperature=28.0),
+                    SimpleNamespace(client=SimpleNamespace(host="127.0.0.10")),
+                    db,
+                    device_key=test_device_key,
+                    declared_pond_id=self.pond_id + 999,
+                    declared_device_id="RAIN-975C92",
+                )
+            self.assertEqual(wrong_pond.exception.status_code, 403)
+
+            db.add(DeviceReading(
+                device_id="RAIN-975C92", parameter_name="Temperature", value=27,
+                unit="°C", timestamp=datetime.now(timezone.utc),
+            ))
+            db.commit()
+            matched = ingest_sensor_data(
+                HardwarePayload(system_id_code="RAIN-975C92", temperature=28.0),
+                SimpleNamespace(client=SimpleNamespace(host="127.0.0.11")),
+                db,
+                device_key=test_device_key,
+                declared_pond_id=self.pond_id,
+                declared_device_id="RAIN-975C92",
+            )
+            self.assertEqual(matched["recorded_parameters"], ["Temperature"])
+
+    def test_device_status_route_hides_other_farms_devices(self):
+        with Session(self.engine) as db:
+            other_admin = User(username="other_status_admin", hashed_password="h", role="admin")
+            db.add(other_admin)
+            db.flush()
+            other_farm = Farm(name="Other status farm", admin_id=other_admin.id)
+            db.add(other_farm)
+            db.flush()
+            other_admin.farm_id = other_farm.id
+            db.commit()
+
+            device = db.get(Device, "RAIN-975C92")
+            device.status = "paired"
+            device.pond_id = self.pond_id
+            device.farm_id = self.farm_id
+            db.commit()
+
+            from app.api.devices import get_device_status
+
+            # The owning farm's admin still reads it...
+            owner_view = get_device_status(
+                "RAIN-975C92", db,
+                SimpleNamespace(id=self.admin_id, role="admin", farm_id=self.farm_id),
+            )
+            self.assertEqual(owner_view["device_id"], "RAIN-975C92")
+
+            # ...while another farm's admin gets the same 404 as a missing ID.
+            with self.assertRaises(HTTPException) as hidden:
+                get_device_status(
+                    "RAIN-975C92", db,
+                    SimpleNamespace(id=other_admin.id, role="admin", farm_id=other_farm.id),
+                )
+            self.assertEqual(hidden.exception.status_code, 404)
+
+    def test_security_events_are_scoped_to_the_admins_own_farm(self):
+        with Session(self.engine) as db:
+            other_admin = User(username="other_sec_admin", hashed_password="h", role="admin")
+            db.add(other_admin)
+            db.flush()
+            other_farm = Farm(name="Other security farm", admin_id=other_admin.id)
+            db.add(other_farm)
+            db.flush()
+            other_admin.farm_id = other_farm.id
+            other_device = Device(
+                device_id="RAIN-OTHERFARM",
+                device_key_hash="hash",
+                status="unpaired",
+                farm_id=other_farm.id,
+                created_by=other_admin.id,
+            )
+            db.add(other_device)
+            db.commit()
+
+            other_admin_id = other_admin.id
+            other_farm_id = other_farm.id
+
+        with Session(self.engine) as db:
+            wrong_key = hashlib.sha256(b"wrong-key").hexdigest()
+            other_device = db.get(Device, "RAIN-OTHERFARM")
+            other_device.device_key_hash = wrong_key.replace("wrong-key", "some-other-hash")
+            db.commit()
+
+            with self.assertRaises(HTTPException):
+                ingest_sensor_data(
+                    HardwarePayload(system_id_code="RAIN-OTHERFARM"),
+                    SimpleNamespace(client=SimpleNamespace(host="198.51.100.77")),
+                    db,
+                    device_key="not-the-key",
+                )
+
+            admin = db.get(User, self.admin_id)
+            other_admin = db.get(User, other_admin_id)
+            self.assertEqual(get_security_events(100, db, admin), [])
+            other_events = get_security_events(100, db, other_admin)
+            self.assertEqual(len(other_events), 1)
+            self.assertEqual(other_events[0]["device_id_attempted"], "RAIN-OTHERFARM")

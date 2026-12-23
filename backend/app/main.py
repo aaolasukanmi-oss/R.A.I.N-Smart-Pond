@@ -22,6 +22,7 @@ from app.models import (
     species,
     security_event,
     sensor_alert,
+    alert_action,
 )
 from app.api import auth, ponds, devices as devices_api
 from app.api import monitoring as monitoring_api

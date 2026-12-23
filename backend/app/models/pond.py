@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, ForeignKey, DateTime, Float
+from sqlalchemy import Column, Date, Integer, String, ForeignKey, DateTime, Float
 from sqlalchemy.orm import relationship
 from datetime import datetime, timezone
 from app.core.database import Base
@@ -33,6 +33,13 @@ class Pond(Base):
     pond_status = Column(String, default="Active")  # "Active" or "Inactive"
     health_status = Column(String, default="DATA UNAVAILABLE")  # SAFE, ALERT, ENDANGERED, DATA UNAVAILABLE
     registration_date = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    # Probe calibration record. Dates only (no time): a calibration is a day's
+    # work, and a timestamp would imply a precision the record does not have.
+    do_probe_calibrated_at = Column(Date, nullable=True)
+    kit_calibrated_at = Column(Date, nullable=True)
+    recalibrate_days = Column(Integer, nullable=False, default=90, server_default="90")
+    calibration_updated_at = Column(DateTime(timezone=True), nullable=True)
 
     stocking = relationship(
         "PondStocking",

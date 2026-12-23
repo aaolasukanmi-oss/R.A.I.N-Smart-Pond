@@ -15,6 +15,7 @@ from app.models.monitoring import (
 )
 from app.models.pond import Farm, Pond
 from app.models.species import SpeciesLimit, SpeciesParameter, SpeciesSource
+from app.services.alert_dispatcher import dispatch_alert
 from app.services.growth_stage_profiles import (
     GROWTH_STAGE_PROFILES,
     adjust_growth_stage_thresholds,
@@ -456,6 +457,7 @@ def evaluate_pond_health(
         )
     db.add(assessment)
 
+    pending_alert = None
     if previous_status != health_status and primary is not None:
         recipients = set()
         if pond.farm_id:
@@ -492,4 +494,37 @@ def evaluate_pond_health(
             proposed_solutions=primary["suggested_action"],
         ))
 
+        # Outbound channels hear about the transition, not about every
+        # assessment: the dispatcher drops anything below ALERT and applies its
+        # own per-(pond, alert type) cooldown.
+        pond_label = pond.name or f"pond {pond.id}"
+        pending_alert = {
+            "alert_type": f"pond_health_{health_status.lower()}",
+            "severity": health_status,
+            "message": (
+                f"{pond_label} moved from {previous_status} to {health_status}. "
+                f"{primary['parameter_name']} read {primary['value']} "
+                f"{primary['unit']} against a safe range of "
+                f"{primary['range_used'] or 'unknown'}. "
+                f"{primary['suggested_action'] or ''}"
+            ).strip(),
+            "metadata": {
+                "pond_name": pond.name,
+                "pond_id_code": getattr(pond, "pond_id_code", None),
+                "previous_status": previous_status,
+                "status": health_status,
+                "parameter": primary["parameter_name"],
+                "value": primary["value"],
+                "unit": primary["unit"],
+                "range_used": primary["range_used"],
+                "reading_source": primary["reading_source"],
+                "reading_timestamp": primary["timestamp"],
+            },
+        }
+
     db.commit()
+
+    # After the commit, so a slow channel never holds the transaction open.
+    # dispatch_alert never raises: a dead channel is logged, not propagated.
+    if pending_alert is not None:
+        dispatch_alert(pond.id, **pending_alert)

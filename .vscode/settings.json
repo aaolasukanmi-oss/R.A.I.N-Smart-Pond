@@ -3,5 +3,6 @@
     "builder.command": "npm run dev",
     "builder.runDevServer": false,
     "builder.autoDetectDevServer": false,
-    "builder.launchType": "browser"
+    "builder.launchType": "browser",
+    "CodeGPT.apiKey": "Anthropic"
 }

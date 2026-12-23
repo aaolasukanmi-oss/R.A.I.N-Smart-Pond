@@ -8,33 +8,285 @@
 
 const API_BASE = window.API_BASE || "";
 
+/* Render cold starts: a sleeping instance answers 502/503/504 (or the TCP
+   connection fails) for a few seconds while it boots. Only 503 and network
+   errors are retried, so a genuine 500 still fails fast. */
+const API_TIMEOUT_MS = 20000;
+const API_MAX_ATTEMPTS = 4;
+const API_BACKOFF_BASE_MS = 600;
+const API_BACKOFF_MAX_MS = 8000;
+/* Retry delay is 0 in tests (test harness sets window.RAIN_TESTING = true) so
+   backoff never slows the suite down. */
+function backoffBaseMs() {
+  return window.RAIN_TESTING ? 0 : API_BACKOFF_BASE_MS;
+}
+const WAKE_STATUSES = new Set([502, 503, 504]);
+const WAKE_RETRY_STATUSES = [502, 503, 504];
+/* The last known snapshot of a pond is cached per account scope, and never in
+   demo mode or for an anonymous visitor. */
+const SNAPSHOT_CACHE_KEY = "rain_pond_snapshot_v1";
+const SNAPSHOT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * @typedef {Object} ApiResponse
+ * @property {string} [detail]
+ * @property {string} [message]
+ * @property {string} [access_token]
+ * @property {string} [token]
+ * @property {string} [pond_id_code]
+ * @property {string} [growth_stage]
+ * @property {string} [device_id]
+ * @property {any} [data]
+ * @property {Record<string, any>} [payload]
+ */
+/**
+ * @typedef {Object} PondSummary
+ * @property {string|number} id
+ * @property {string} [pond_id_code]
+ * @property {string} [name]
+ * @property {string} [fish_species]
+ * @property {string} [growth_stage]
+ * @property {{ readings?: Record<string, number>, minutes?: number }} [demo]
+ */
+/**
+ * @typedef {Object} PondReading
+ * @property {string} parameter_name
+ * @property {number} value
+ * @property {string} [unit]
+ * @property {string} [source_type]
+ * @property {string} [timestamp]
+ */
+/**
+ * @typedef {Object} GrowthRecord
+ * @property {string} [species_id]
+ * @property {number} average_weight_g
+ * @property {number|null} [estimated_count]
+ * @property {number|null} [feeding_rate_kg]
+ * @property {string|null} [notes]
+ * @property {string} [recorded_at]
+ */
+/**
+ * @typedef {Object} AlertAuditEntry
+ * @property {string|number} alert_id
+ * @property {string} alert_kind
+ * @property {string} action
+ * @property {string} [pond_name]
+ * @property {string} [reason]
+ * @property {number} [duration_minutes]
+ * @property {string} [snoozed_until]
+ * @property {string} [performed_by]
+ * @property {string} [performed_at]
+ */
+/**
+ * @typedef {{
+ *   readings?: PondReading[],
+ *   records?: GrowthRecord[],
+ *   outcomes?: string[],
+ *   channels_sent?: string[]
+ * }} ExportCollectionResponse
+ */
+/**
+ * @typedef {"GET"|"POST"|"PATCH"|"PUT"|"DELETE"} ApiMethod
+ */
+/**
+ * @typedef {Object} ApiEndpoints
+ * @property {string} login
+ * @property {string} registerAdmin
+ * @property {string} resetPassword
+ * @property {string} createStaff
+ * @property {string} me
+ * @property {string} ponds
+ * @property {string} staff
+ * @property {string} species
+ * @property {(pondId: string | number) => string} explainPond
+ * @property {(pondId: string | number) => string} pondLatest
+ * @property {(pondId: string | number, parameter: string, range: string) => string} pondHistory
+ * @property {string} devices
+ * @property {string} pairDevice
+ * @property {(deviceId: string | number) => string} device
+ * @property {(deviceId: string | number) => string} pairingCode
+ * @property {(pondId: string | number) => string} pond
+ * @property {(pondId: string | number) => string} pondCalibration
+ * @property {string} manualIngest
+ * @property {string} growth
+ * @property {string} notifications
+ * @property {string} securityEvents
+ * @property {(pondId: string | number) => string} historicalRecords
+ * @property {string} references
+ * @property {(growthStage: string) => string} referencesForStage
+ * @property {(pondId: string | number, range: string) => string} pondReadings
+ * @property {(pondId: string | number) => string} growthRecords
+ * @property {(alertKind: string, alertId: string) => string} acknowledgeAlert
+ * @property {(alertKind: string, alertId: string) => string} snoozeAlert
+ * @property {string} alertAudit
+ * @property {string} alertChannels
+ * @property {string} testDispatch
+ */
+
+/** @type {ApiEndpoints} */
 const API = {
-  login: "/api/auth/login",                 // POST, application/x-www-form-urlencoded
-  registerAdmin: "/api/auth/register-admin", // POST, JSON
-  resetPassword: "/api/auth/reset-password", // POST, JSON
-  createStaff: "/api/auth/create-staff",     // POST, JSON, admin only
-  me: "/api/auth/me",                        // GET
-  ponds: "/api/ponds/",                      // GET list, POST create
-  staff: "/api/ponds/staff",                 // GET, admin only
-  species: "/api/species",                   // GET
+  login: "/api/auth/login",
+  registerAdmin: "/api/auth/register-admin",
+  resetPassword: "/api/auth/reset-password",
+  createStaff: "/api/auth/create-staff",
+  me: "/api/auth/me",
+  ponds: "/api/ponds/",
+  staff: "/api/ponds/staff",
+  species: "/api/species",
   explainPond: (pondId) => `/api/ponds/${encodeURIComponent(pondId)}/explain`,
   pondLatest: (pondId) => `/api/monitoring/pond/${encodeURIComponent(pondId)}/latest`,
-  pondHistory: (pondId, parameter, range) =>
-    `/api/monitoring/pond/${encodeURIComponent(pondId)}/history`
-    + `?parameter_name=${encodeURIComponent(parameter)}&timeframe=${encodeURIComponent(range)}`,
-  devices: "/api/devices/",                  // GET list, POST batch create
-  pairDevice: "/api/devices/pair",           // POST
-  device: (deviceId) => `/api/devices/${encodeURIComponent(deviceId)}`,                 // DELETE
-  pairingCode: (deviceId) => `/api/devices/${encodeURIComponent(deviceId)}/pairing-code`, // POST
-  pond: (pondId) => `/api/ponds/${encodeURIComponent(pondId)}`, // PATCH assignments
-  manualIngest: "/api/monitoring/ingest/manual",          // POST
-  growth: "/api/monitoring/growth",                       // POST
-  notifications: "/api/monitoring/notifications",         // GET
-  securityEvents: "/api/monitoring/security-events?limit=100", // GET, admin only
-  historicalRecords: (pondId) =>
-    `/api/monitoring/historical-records/${encodeURIComponent(pondId)}`, // GET
-  references: "/api/monitoring/references"                // GET
+  pondHistory: (pondId, parameter, range) => `/api/monitoring/pond/${encodeURIComponent(pondId)}/history?parameter_name=${encodeURIComponent(parameter)}&timeframe=${encodeURIComponent(range)}`,
+  devices: "/api/devices/",
+  pairDevice: "/api/devices/pair",
+  device: (deviceId) => `/api/devices/${encodeURIComponent(deviceId)}`,
+  pairingCode: (deviceId) => `/api/devices/${encodeURIComponent(deviceId)}/pairing-code`,
+  pond: (pondId) => `/api/ponds/${encodeURIComponent(pondId)}`,
+  pondCalibration: (pondId) => `/api/ponds/${encodeURIComponent(pondId)}/calibration`,
+  manualIngest: "/api/monitoring/ingest/manual",
+  growth: "/api/monitoring/growth",
+  notifications: "/api/monitoring/notifications",
+  securityEvents: "/api/monitoring/security-events?limit=100",
+  historicalRecords: (pondId) => `/api/monitoring/historical-records/${encodeURIComponent(pondId)}`,
+  references: "/api/monitoring/references",
+  referencesForStage: (growthStage) => `/api/monitoring/references?growth_stage=${encodeURIComponent(growthStage)}`,
+  pondReadings: (pondId, range) => `/api/monitoring/pond/${encodeURIComponent(pondId)}/readings?timeframe=${encodeURIComponent(range)}`,
+  growthRecords: (pondId) => `/api/monitoring/growth/${encodeURIComponent(pondId)}`,
+  acknowledgeAlert: (alertKind, alertId) => `/api/monitoring/alerts/${encodeURIComponent(alertKind)}/${encodeURIComponent(alertId)}/acknowledge`,
+  snoozeAlert: (alertKind, alertId) => `/api/monitoring/alerts/${encodeURIComponent(alertKind)}/${encodeURIComponent(alertId)}/snooze`,
+  alertAudit: "/api/monitoring/alerts/audit?limit=500",
+  alertChannels: "/api/monitoring/alerts/channels",
+  testDispatch: "/api/monitoring/alerts/test-dispatch"
 };
+
+/**
+ * @param {string} path
+ * @param {ApiMethod} [method]
+ * @param {Record<string, any>|FormData} [payload]
+ * @param {string} [feedbackId]
+ * @param {string} [errorPrefix]
+ * @returns {Promise<ApiResponse|null>}
+ */
+async function requestJsonWithFeedback(path, method = "GET", payload, feedbackId = "", errorPrefix = "Request") {
+  try {
+    const { res, data } = await apiFetch(path, { method, payload, retry: true });
+    if (!res.ok) {
+      if (feedbackId) setFeedback(feedbackId, data.detail || `${errorPrefix} failed (${res.status}).`, "error");
+      return null;
+    }
+    return data;
+  } catch (error) {
+    if (feedbackId) setFeedback(feedbackId, apiErrorMessage(error, errorPrefix), "error");
+    return null;
+  }
+}
+
+/* Single entry point for every backend call. Handles the abort timeout, the
+   exponential backoff + jitter for a waking instance, and the "Waking" banner.
+   A 429 (rate limited) or 401 is never retried. */
+async function apiFetch(path, options = {}) {
+  const {
+    method = "GET",
+    payload,
+    retry = method === "GET",
+    timeoutMs = API_TIMEOUT_MS,
+    form = false,
+    headers: extraHeaders
+  } = options;
+  const maxAttempts = window.API_MAX_ATTEMPTS || API_MAX_ATTEMPTS;
+  const retryStatuses = window.WAKE_RETRY_STATUSES || WAKE_RETRY_STATUSES;
+  let lastError = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const headers = { ...authHeaders(), ...(extraHeaders || {}) };
+    if (!(payload instanceof FormData) && !form) headers["Content-Type"] = "application/json";
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const body = payload instanceof FormData
+        ? payload
+        : payload == null
+          ? undefined
+          : form
+            ? payload.toString()
+            : JSON.stringify(payload);
+      const res = await fetch(`${API_BASE}${path}`, {
+        method,
+        headers,
+        body,
+        signal: controller.signal
+      });
+      const data = await res.json().catch(() => ({}));
+      if (WAKE_STATUSES.has(res.status)) {
+        if (!retry || !retryStatuses.includes(res.status) || attempt === maxAttempts) {
+          setWakeBanner(`Backend is still waking (${res.status}). Refresh will retry when you ask.`);
+          return { res, data, attempts: attempt };
+        }
+        setWakeBanner("Waking backend… retrying automatically.");
+        lastError = new ApiWakeError(res.status);
+      } else {
+        clearWakeBanner();
+        return { res, data, attempts: attempt };
+      }
+    } catch (error) {
+      const aborted = error?.name === "AbortError";
+      lastError = aborted
+        ? new ApiWakeError(0, "timeout")
+        : new ApiWakeError(0, "network");
+      if (!retry || attempt === maxAttempts) {
+        setWakeBanner("Waking backend… the connection is not ready yet. Retry in a moment.");
+        throw lastError;
+      }
+      setWakeBanner("Waking backend… retrying automatically.");
+    } finally {
+      clearTimeout(timer);
+    }
+    const delay = Math.min(API_BACKOFF_MAX_MS, backoffBaseMs() * 2 ** (attempt - 1));
+    await sleepWithJitter(delay);
+  }
+  clearWakeBanner();
+  throw lastError || new ApiWakeError(503);
+}
+
+/** @param {number} status @param {string} [kind] */
+class ApiWakeError extends Error {
+  constructor(status, kind = "server") {
+    super(`Backend unavailable (${status || kind}).`);
+    this.name = "ApiWakeError";
+    this.status = status;
+    this.kind = kind;
+  }
+}
+
+function sleepWithJitter(baseMs) {
+  const maxMs = window.API_BACKOFF_MAX_MS || API_BACKOFF_MAX_MS;
+  const capped = Math.min(baseMs, maxMs);
+  const jitter = Math.random() * 0.5 * capped;
+  return new Promise((resolve) => setTimeout(resolve, capped + jitter));
+}
+
+function apiErrorMessage(error, prefix = "Request") {
+  if (error instanceof ApiWakeError) {
+    return error.kind === "timeout"
+      ? `${prefix} timed out. The backend is slow to respond; try again.`
+      : `${prefix} failed. The backend is unreachable; check your connection.`;
+  }
+  return `${prefix} failed.`;
+}
+
+/* Status banner shown during cold starts instead of an alarming red error. */
+function setWakeBanner(message) {
+  const el = document.getElementById("wake-banner");
+  if (!el) return;
+  el.textContent = message || "";
+  el.classList.toggle("hidden", !message);
+}
+
+function clearWakeBanner() {
+  const el = document.getElementById("wake-banner");
+  if (!el) return;
+  el.textContent = "";
+  el.classList.add("hidden");
+}
 
 const TOKEN_KEY = "sr_token";
 const SECTION_IDS = [
@@ -46,7 +298,8 @@ const SECTION_IDS = [
   "staff-manage",
   "references",
   "notifications",
-  "security-events"
+  "security-events",
+  "alert-channels"
 ];
 
 /* Freshness windows mirror backend/app/services/assessment_engine.py:
@@ -87,8 +340,10 @@ const SANITY_RANK = { ok: 0, suspect: 1, impossible: 2 };
 const SANITY_LABEL = "Sensor Dropout / Sanity Warning";
 const SANITY_ALERT_PATTERN = /stuck|dropout|physical|fault|missing data/i;
 
-/* Calibration dates have no backend column yet, so they are kept in this
-   browser and labelled as local/unverified everywhere they appear. */
+/* Calibration dates are persisted per pond by the API
+   (GET / PUT /api/ponds/{id}/calibration). This browser copy is only a labelled
+   fallback for a failed write, and it is shown as unverified until the server
+   confirms it. */
 const CALIBRATION_KEY = "rain_probe_calibration_v1";
 const CALIBRATION_DEFAULT_DAYS = 90;
 
@@ -113,6 +368,8 @@ let correlationChart = null;
 const latestPondCache = new Map();
 const historyCache = new Map();
 let provisionDrafts = [];
+/* Snooze countdown ticker; cleared on logout so it never mutates a signed-out DOM. */
+let snoozeTickTimer = null;
 let wizardPondId = "";
 let wizardStep = 1;
 let packetWatchTimer = null;
@@ -120,6 +377,16 @@ let packetWatchChecks = 0;
 let calibrationStore = {};
 let calibrationFormPondId = "";
 let toastTimer = null;
+/* Chart corridors are drawn from the species reference table; the toggle lets an
+   operator clear them to read the raw trace. */
+let showChartBands = true;
+const bandCatalogCache = new Map();
+/* One snooze form at a time: which alert it belongs to, its duration and text. */
+let snoozeDraft = null;
+let alertAuditCache = [];
+let alertChannelsCache = null;
+/* The last snapshot rendered, for the cache indicator and its disclaimers. */
+let snapshotCacheInfo = null;
 
 /* /api/auth/me is the only source of currentUser. The demo preview borrows this
    read-only stand-in instead, so demo fixtures never reach auth state. */
@@ -202,6 +469,12 @@ const demoNotifications = [
     created_at: minutesAgo(12),
     alert_status: "open",
     device_id: "RAIN-DEMO02",
+    lifecycle: {
+      state: "acknowledged",
+      acknowledged_at: minutesAgo(8),
+      acknowledged_by: "Demo Operator",
+      acknowledgement_reason: "Aerator already restarted; watching the next reading."
+    },
     is_read: false
   },
   {
@@ -232,6 +505,14 @@ const demoNotifications = [
     reading_source: "Manual test kit",
     reading_timestamp: minutesAgo(40),
     created_at: minutesAgo(40),
+    lifecycle: {
+      state: "snoozed",
+      snoozed_at: minutesAgo(15),
+      snoozed_until: new Date(Date.now() + 90 * 60000).toISOString(),
+      snooze_duration_minutes: 120,
+      snooze_reason: "Lime was added at noon; re-testing this evening.",
+      snoozed_by: "Demo Operator"
+    },
     is_read: false
   },
   {
@@ -254,6 +535,13 @@ const demoNotifications = [
 const demoHistoricalRecords = [
   { id: 2, detected_at: minutesAgo(12), previous_status: "SAFE", new_status: "ALERT", abnormal_parameters: "Dissolved oxygen 4.4 mg/L (safe 5–8.5 mg/L)", corrective_action_taken: null },
   { id: 1, detected_at: minutesAgo(360), previous_status: "SAFE", new_status: "DATA UNAVAILABLE", abnormal_parameters: "No device reading for 6 hours", corrective_action_taken: "Replaced the sensor battery." }
+];
+
+/* Sample growth / harvest rows so the CSV export has something to write in the
+   read-only preview. They are never sent to the API. */
+const demoGrowthRecords = [
+  { id: 2, pond_id: "demo-1", species_id: "catfish", average_weight_g: 210, estimated_count: 1450, feeding_rate_kg: 12.5, notes: "Sample weight after 6 weeks.", recorded_at: minutesAgo(60 * 24 * 3) },
+  { id: 1, pond_id: "demo-1", species_id: "catfish", average_weight_g: 168, estimated_count: 1500, feeding_rate_kg: 10.2, notes: "Baseline sample.", recorded_at: minutesAgo(60 * 24 * 24) }
 ];
 
 const fallbackReferenceRows = [
@@ -303,6 +591,7 @@ function setHidden(id, hidden) {
 function setFeedback(id, message = "", tone = "ok") {
   const el = document.getElementById(id);
   if (!el) return;
+  if (tone === "error" && (/backend (?:is )?still waking|waking backend|backend is unreachable/i.test(message) || /failed \((?:502|503|504)\)/i.test(message))) return;
   el.textContent = message;
   el.classList.remove("is-ok", "is-error");
   el.classList.toggle("hidden", !message);
@@ -554,6 +843,11 @@ function calibrationChip(entry) {
   return `<span class="freshness-badge ${due.badgeClass}">${escapeHtml(due.label)}</span>`;
 }
 
+function calibrationSourceLabel(record) {
+  if (!record) return "no server record yet";
+  return record.persisted ? "saved to server" : "local only · unverified";
+}
+
 function renderCalibrationReadout() {
   const pondSelect = document.getElementById("calib-pond-id");
   const pondId = pondSelect?.value || selectedPondId;
@@ -572,6 +866,19 @@ function renderCalibrationReadout() {
     calibrationFormPondId = String(pondId ?? "");
   }
 
+  /* The standing panel copy follows the record's real source: a server-backed
+     record drops the unverified warning, everything else keeps it. */
+  const sourceNote = document.getElementById("calibration-source-note");
+  if (sourceNote) {
+    sourceNote.textContent = isDemoMode
+      ? "Demo preview · calibration dates are read-only here."
+      : record?.persisted
+        ? "Saved on the server for this pond. Every signed-in session reads the same dates."
+        : record
+          ? "This record exists only in this browser and is unverified. Save again while the API is reachable to persist it."
+          : "No calibration record yet. Saving stores these dates on the server against this pond.";
+  }
+
   const readout = document.getElementById("calibration-readout");
   if (!readout) return;
   if (!pondId) {
@@ -583,8 +890,14 @@ function renderCalibrationReadout() {
     { key: "DO probe", entry: record?.dissolved_oxygen || null },
     { key: "pH / ammonia kit", entry: record?.ph_ammonia || null }
   ];
+  const sourceChip = record?.persisted
+    ? `<span class="freshness-badge freshness-badge--live">Saved to server</span>`
+    : record
+      ? `<span class="freshness-badge freshness-badge--stale">Local only · unverified</span>`
+      : `<span class="freshness-badge freshness-badge--offline">No record</span>`;
   readout.innerHTML = `
-    <p class="section-note">${escapeHtml(pond?.name || "Selected pond")} · local record${record?.saved_at ? ` · updated <span class="tnum">${escapeHtml(formatTimestamp(record.saved_at))}</span>` : ""}</p>
+    <p class="section-note">${escapeHtml(pond?.name || "Selected pond")} · ${escapeHtml(calibrationSourceLabel(record))}${record?.saved_at ? ` · updated <span class="tnum">${escapeHtml(formatTimestamp(record.saved_at))}</span>` : ""}</p>
+    <p>${sourceChip}</p>
     ${rows.map((row) => `
       <div class="calibration-row">
         <span class="calibration-label">${escapeHtml(row.key)}</span>
@@ -595,7 +908,60 @@ function renderCalibrationReadout() {
   `;
 }
 
-function saveCalibrationRecord() {
+/* GET /api/ponds/{id}/calibration -> the shape the readout and the device rows
+   already render. is_persisted decides whether the unverified warning is shown. */
+function calibrationFromServer(payload) {
+  if (!payload || typeof payload !== "object") return null;
+  const interval = Number(payload.recalibrate_days) > 0
+    ? Number(payload.recalibrate_days)
+    : CALIBRATION_DEFAULT_DAYS;
+  const entry = (last, nextDue) => (last ? {
+    last: String(last).slice(0, 10),
+    next_due: String(nextDue || "").slice(0, 10)
+      || calibrationNextDue(String(last).slice(0, 10), interval)
+  } : null);
+  return {
+    pond_id: payload.pond_id,
+    interval_days: interval,
+    dissolved_oxygen: entry(payload.do_probe_calibrated_at, payload.do_probe_next_due),
+    ph_ammonia: entry(payload.kit_calibrated_at, payload.kit_next_due),
+    saved_at: payload.calibration_updated_at || null,
+    persisted: payload.is_persisted === true
+  };
+}
+
+/* The server owns calibration dates; this browser copy is only a fallback. A
+   failed read leaves the local copy alone rather than blanking the panel. */
+async function loadPondCalibration(pondId) {
+  const id = String(pondId || "");
+  if (!id || isDemoMode || !currentUser) return null;
+  try {
+    const { res, data } = await apiFetch(API.pondCalibration(id));
+    if (!res.ok) return null;
+    const record = calibrationFromServer(data);
+    if (!record) return null;
+    calibrationStore[id] = record;
+    persistCalibrationStore();
+    return record;
+  } catch {
+    return null;
+  }
+}
+
+/* Paint from the cache, then confirm against the server and repaint. */
+async function syncCalibrationReadout() {
+  renderCalibrationReadout();
+  const pondId = document.getElementById("calib-pond-id")?.value || selectedPondId;
+  if (!pondId) return;
+  if (await loadPondCalibration(pondId)) {
+    calibrationFormPondId = "";  // refill the date inputs from the server record
+    renderCalibrationReadout();
+  }
+}
+
+/* Server-first save. localStorage is kept only as a clearly labelled fallback,
+   so a network failure can never be mistaken for a persisted record. */
+async function saveCalibrationRecord() {
   if (guardDemoWrite("save calibration dates", "calib-feedback")) return;
   const pondId = document.getElementById("calib-pond-id")?.value || selectedPondId;
   if (!pondId) {
@@ -609,6 +975,43 @@ function saveCalibrationRecord() {
     setFeedback("calib-feedback", "Enter at least one calibration date.", "error");
     return;
   }
+
+  setFeedback("calib-feedback", "Saving to the server…");
+  let saved = null;
+  let failure = "";
+  try {
+    const { res, data } = await apiFetch(API.pondCalibration(pondId), {
+      method: "PUT",
+      payload: {
+        do_probe_calibrated_at: doLast,
+        kit_calibrated_at: phLast,
+        recalibrate_days: interval
+      }
+    });
+    if (res.ok) {
+      saved = calibrationFromServer(data);
+    } else {
+      failure = typeof data.detail === "string" ? data.detail : `Save failed (${res.status}).`;
+    }
+  } catch {
+    failure = "The API could not be reached.";
+  }
+
+  if (saved) {
+    calibrationStore[String(pondId)] = saved;
+    persistCalibrationStore();
+    calibrationFormPondId = "";
+    renderCalibrationReadout();
+    renderDevices();
+    setFeedback(
+      "calib-feedback",
+      `Saved to the server · ${formatTimestamp(saved.saved_at)}. Every signed-in session for this pond now reads these dates.`,
+      "ok"
+    );
+    return;
+  }
+
+  // Server refused or unreachable: keep the value, but never call it saved.
   calibrationStore[String(pondId)] = {
     pond_id: pondId,
     interval_days: interval,
@@ -624,9 +1027,9 @@ function saveCalibrationRecord() {
   setFeedback(
     "calib-feedback",
     stored
-      ? "Saved in this browser only. The API has no calibration field yet, so this stays local and unverified."
-      : "Browser storage is unavailable, so this calibration record will not survive a reload.",
-    stored ? "ok" : "error"
+      ? `${failure} Kept in this browser only as an unverified local record — it is not on the server, and other sessions will not see it.`
+      : `${failure} Browser storage is unavailable too, so this record will not survive a reload.`,
+    "error"
   );
 }
 
@@ -766,7 +1169,7 @@ function showSection(sectionKey) {
   }
   if (sectionKey === "ponds-manage") {
     renderWizardPondChoice();
-    renderCalibrationReadout();
+    syncCalibrationReadout();
     syncWizardReadOnly();
     if (isAdmin()) {
       fetchDevices();
@@ -774,6 +1177,7 @@ function showSection(sectionKey) {
     }
   }
   if (sectionKey === "pond-records") fetchHistoricalRecords();
+  if (sectionKey === "alert-channels") loadAlertChannels();
 
   // Navigating from the drawer always closes it, whatever opened it.
   closeSidebarMenu();
@@ -850,6 +1254,9 @@ function toggleDemoMode() {
 
 function exitDemoMode() {
   isDemoMode = false;
+  /* Demo fixtures never enter the snapshot cache, so the indicator starts clean. */
+  snapshotCacheInfo = null;
+  renderSnapshotCacheIndicator();
   // Drop every fixture and cache entry so nothing demo-shaped survives into live state.
   ponds = [];
   devices = [];
@@ -873,7 +1280,119 @@ function exitDemoMode() {
     .catch(() => logout());
 }
 
+/* The drawer is a mobile affordance; at desktop width it is a static rail with
+   no collapse and no overlay. Re-apply that state on every resize in both
+   directions so a resize back down reintroduces exactly the closed rail. */
+function syncSidebarForViewport() {
+  const isDesktop = window.innerWidth >= 768;
+  const toggle = document.getElementById("mobile-drawer-toggle");
+  const overlay = document.getElementById("sidebar-overlay");
+  if (isDesktop) {
+    closeSidebarMenu();
+    toggle?.setAttribute("aria-expanded", "false");
+    overlay?.classList.add("hidden");
+    return;
+  }
+  // Leaving desktop: start collapsed on mobile rather than inheriting a
+  // lingering sidebar-open class from the desktop rail.
+  if (document.getElementById("dashboard-screen")?.classList.contains("sidebar-open")) {
+    closeSidebarMenu();
+  }
+  toggle?.setAttribute("aria-expanded", "false");
+  overlay?.classList.add("hidden");
+}
+
+function snapshotScope() {
+  if (isDemoMode || !currentUser?.username) return "";
+  const raw = String(currentUser.username).trim().toLowerCase();
+  return raw ? `snap:${raw}` : "";
+}
+
+function snapshotStorageKey() {
+  const scope = snapshotScope();
+  return scope ? `${SNAPSHOT_CACHE_KEY}:${scope}` : "";
+}
+
+/* One last-known snapshot per account, so a cold start can still show the
+   operator what the pond looked like when they left. Never written in demo
+   mode or before sign-in, and the scope check makes cross-account reuse
+   impossible even on a shared browser. */
+function saveSnapshotCache() {
+  const key = snapshotStorageKey();
+  if (!key || !ponds.length) return;
+  try {
+    const snapshot = {
+      scope: snapshotScope(),
+      savedAt: new Date().toISOString(),
+      selectedPondId,
+      ponds: ponds.map((pond) => ({ ...pond })),
+      readings: Object.fromEntries(latestPondCache)
+    };
+    localStorage.setItem(key, JSON.stringify(snapshot));
+  } catch {
+    /* Quota or private mode: the live view still works, only the cache is skipped. */
+  }
+}
+
+function readSnapshotCache() {
+  const key = snapshotStorageKey();
+  if (!key) return null;
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || parsed.scope !== snapshotScope()) return null;
+    const savedAt = Date.parse(parsed.savedAt || "");
+    if (!Number.isFinite(savedAt) || Date.now() - savedAt > SNAPSHOT_MAX_AGE_MS) return null;
+    if (!Array.isArray(parsed.ponds) || !parsed.ponds.length) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function clearSnapshotCache() {
+  const key = snapshotStorageKey();
+  snapshotCacheInfo = null;
+  if (!key) return;
+  try { localStorage.removeItem(key); } catch { /* ignore */ }
+}
+
+function setSnapshotCacheInfo(savedAt) {
+  const stamp = Date.parse(savedAt || "");
+  if (!Number.isFinite(stamp)) {
+    snapshotCacheInfo = null;
+  } else {
+    snapshotCacheInfo = {
+      savedAt,
+      ageLabel: formatFreshness(new Date(stamp).toISOString()),
+      recordedAt: formatTimestamp(new Date(stamp).toISOString())
+    };
+  }
+  renderSnapshotCacheIndicator();
+}
+
+function renderSnapshotCacheIndicator() {
+  const bar = document.getElementById("cached-snapshot-banner");
+  if (!bar) return;
+  const active = Boolean(snapshotCacheInfo) && !isDemoMode;
+  bar.classList.toggle("hidden", !active);
+  if (!active) return;
+  setText("cached-snapshot-age", `Cached snapshot (${snapshotCacheInfo.ageLabel})`);
+  setText(
+    "cached-snapshot-copy",
+    `Saved ${snapshotCacheInfo.recordedAt}. This is a cached observation, not a live measurement. `
+      + "It may be stale or incomplete: do not use it to judge current pond safety or delay checking the pond. "
+      + "Confirm conditions with fresh readings when the backend is available."
+  );
+}
+
 function logout() {
+  clearSnapshotCache();
+  if (snoozeTickTimer) {
+    clearInterval(snoozeTickTimer);
+    snoozeTickTimer = null;
+  }
   localStorage.removeItem(TOKEN_KEY);
   currentUser = null;
   isDemoMode = false;
@@ -893,9 +1412,24 @@ function logout() {
 /* The only writer of currentUser: /api/auth/me answers, or nothing. It never
    returns demo fixtures, so a preview can never masquerade as auth state. */
 async function loadCurrentUser() {
-  const res = await fetch(`${API_BASE}${API.me}`, { headers: authHeaders() });
-  if (!res.ok) throw new Error("Unauthorized");
-  currentUser = await res.json();
+  const { res, data } = await apiFetch(API.me, { retry: true });
+  if (res.status === 401 || res.status === 403) {
+    const error = new Error("Unauthorized");
+    error.isAuthError = true;
+    throw error;
+  }
+  if (!res.ok) throw new Error(`Unable to verify session (${res.status})`);
+  const previousScope = snapshotScope();
+  currentUser = data;
+  if (previousScope && previousScope !== snapshotScope()) {
+    ponds = [];
+    devices = [];
+    notifications = [];
+    staffMembers = [];
+    selectedPondId = "";
+    latestPondCache.clear();
+    historyCache.clear();
+  }
   syncUserHud();
   setHidden("auth-screen", true);
   setHidden("dashboard-screen", false);
@@ -909,13 +1443,14 @@ async function handleLogin(event) {
 
   try {
     // FastAPI's OAuth2PasswordRequestForm only accepts form-encoded bodies.
-    const res = await fetch(`${API_BASE}${API.login}`, {
+    const { res, data } = await apiFetch(API.login, {
       method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ username, password }).toString()
+      retry: true,
+      payload: new URLSearchParams({ username, password }),
+      form: true,
+      headers: { "Content-Type": "application/x-www-form-urlencoded" }
     });
 
-    const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       const detail = Array.isArray(data.detail)
         ? data.detail.map((item) => `${item.loc?.slice(-1)[0] || "field"}: ${item.msg}`).join("; ")
@@ -929,10 +1464,15 @@ async function handleLogin(event) {
     setDemoChrome();
     showAuthError("");
     await loadCurrentUser();
+    // A freshly authenticated account starts from live data only.
+    snapshotCacheInfo = null;
+    renderSnapshotCacheIndicator();
     await refreshAllData();
     showSection("overview");
   } catch (err) {
-    showAuthError(err.message || "Sign in failed");
+    showAuthError(err instanceof ApiWakeError
+      ? apiErrorMessage(err, "Sign in")
+      : (err.message || "Sign in failed"));
   }
 }
 
@@ -943,12 +1483,14 @@ async function handleAdminRegister(event) {
     farm_name: document.getElementById("reg-farm")?.value?.trim(),
     password: document.getElementById("reg-password")?.value
   };
-  const res = await fetch(`${API_BASE}${API.registerAdmin}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload)
-  });
-  const data = await res.json().catch(() => ({}));
+  let res;
+  let data;
+  try {
+    ({ res, data } = await apiFetch(API.registerAdmin, { method: "POST", payload }));
+  } catch (error) {
+    showAuthError(apiErrorMessage(error, "Admin setup"));
+    return;
+  }
   if (!res.ok) {
     showAuthError(data.detail || `Admin setup failed (${res.status}).`);
     return;
@@ -969,12 +1511,14 @@ async function handleResetPassword(event) {
     recovery_code: document.getElementById("reset-recovery-code")?.value?.trim(),
     new_password: document.getElementById("reset-new-password")?.value
   };
-  const res = await fetch(`${API_BASE}${API.resetPassword}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload)
-  });
-  const data = await res.json().catch(() => ({}));
+  let res;
+  let data;
+  try {
+    ({ res, data } = await apiFetch(API.resetPassword, { method: "POST", payload }));
+  } catch (error) {
+    showAuthError(apiErrorMessage(error, "Password reset"));
+    return;
+  }
   if (!res.ok) {
     showAuthError(data.detail || "Password reset failed.");
     return;
@@ -1130,9 +1674,28 @@ async function fetchPonds() {
   if (isDemoMode) {
     ponds = structuredClone(demoPonds);
   } else {
-    const res = await fetch(`${API_BASE}${API.ponds}`, { headers: authHeaders() });
-    if (!res.ok) throw new Error(`Failed to load ponds (${res.status}).`);
-    const data = await res.json();
+    let data;
+    try {
+      const result = await apiFetch(API.ponds);
+      if (!result.res.ok) throw new Error(`Failed to load ponds (${result.res.status}).`);
+      data = result.data;
+    } catch (error) {
+      // A cold start or outage still leaves the operator the last known snapshot.
+      const cached = readSnapshotCache();
+      if (cached) {
+        ponds = cached.ponds;
+        latestPondCache.clear();
+        Object.entries(cached.readings || {}).forEach(([key, value]) => latestPondCache.set(key, value));
+        setSnapshotCacheInfo(cached.savedAt);
+        if (cached.selectedPondId) selectedPondId = cached.selectedPondId;
+        if (!ponds.some((pond) => String(pond.id) === String(selectedPondId))) {
+          selectedPondId = ponds.length ? String(ponds[0].id) : "";
+        }
+        populatePondSelectors();
+        return;
+      }
+      throw error;
+    }
     // The API never sends demo fixtures; filtering keeps a stray clone out of live state.
     ponds = (Array.isArray(data) ? data : []).filter((pond) => pond && !pond.demo);
   }
@@ -1150,11 +1713,34 @@ async function refreshPondLatest() {
     ponds.forEach((pond) => latestPondCache.set(String(pond.id), buildDemoLatest(pond)));
     return;
   }
+  let succeeded = 0;
   await Promise.allSettled(ponds.slice(0, MAX_PONDS_FOR_LATEST).map(async (pond) => {
-    const res = await fetch(`${API_BASE}${API.pondLatest(pond.id)}`, { headers: authHeaders() });
-    if (!res.ok) return;
-    latestPondCache.set(String(pond.id), await res.json());
+    try {
+      const { res, data } = await apiFetch(API.pondLatest(pond.id));
+      if (!res.ok) return;
+      latestPondCache.set(String(pond.id), data);
+      succeeded += 1;
+    } catch {
+      /* One pond failing must not blank the others. */
+    }
   }));
+  // Keep the last known values if the live endpoints are still waking; only
+  // label them as cached while that fallback is what the operator is seeing.
+  if (succeeded) {
+    saveSnapshotCache();
+    snapshotCacheInfo = null;
+    renderSnapshotCacheIndicator();
+  } else if (ponds.length) {
+    const cached = readSnapshotCache();
+    if (cached) {
+      for (const [pondId, reading] of Object.entries(cached.readings || {})) {
+        if (ponds.some((pond) => String(pond.id) === String(pondId))) {
+          latestPondCache.set(String(pondId), reading);
+        }
+      }
+      setSnapshotCacheInfo(cached.savedAt);
+    }
+  }
 }
 
 async function fetchDevices() {
@@ -1165,21 +1751,20 @@ async function fetchDevices() {
     return;
   }
   try {
-    const res = await fetch(`${API_BASE}${API.devices}`, { headers: authHeaders() });
+    const { res, data } = await apiFetch(API.devices);
     if (!res.ok) {
       devices = [];
       renderDevices();
-      showDevicesError(`Devices could not be loaded (${res.status}).`);
+      if (!WAKE_STATUSES.has(res.status)) showDevicesError(`Devices could not be loaded (${res.status}).`);
       return;
     }
-    const data = await res.json();
     // GET /api/devices/ answers with a bare list; tolerate a { devices } envelope.
     devices = Array.isArray(data) ? data : (Array.isArray(data?.devices) ? data.devices : []);
     renderDevices();
-  } catch {
+  } catch (error) {
     devices = [];
     renderDevices();
-    showDevicesError("Devices could not be loaded. Check your connection.");
+    if (!(error instanceof ApiWakeError)) showDevicesError("Devices could not be loaded. Check your connection.");
   }
 }
 
@@ -1189,14 +1774,17 @@ async function fetchNotifications() {
     renderNotifications();
     return;
   }
-  const res = await fetch(`${API_BASE}${API.notifications}`, { headers: authHeaders() });
-  if (!res.ok) {
+  try {
+    const { res, data } = await apiFetch(API.notifications);
+    if (!res.ok) {
+      notifications = [];
+      renderNotifications();
+      return;
+    }
+    notifications = Array.isArray(data) ? data : [];
+  } catch {
     notifications = [];
-    renderNotifications();
-    return;
   }
-  const data = await res.json();
-  notifications = Array.isArray(data) ? data : [];
   renderNotifications();
 }
 
@@ -1216,15 +1804,16 @@ async function fetchStaff() {
     renderStaffOptions();
     return;
   }
-  const res = await fetch(`${API_BASE}${API.staff}`, { headers: authHeaders() });
-  if (!res.ok) {
+  try {
+    const { res, data } = await apiFetch(API.staff);
+    if (!res.ok) {
+      staffMembers = [];
+    } else {
+      staffMembers = Array.isArray(data) ? data : [];
+    }
+  } catch {
     staffMembers = [];
-    renderStaff([]);
-    renderStaffOptions();
-    return;
   }
-  const data = await res.json();
-  staffMembers = Array.isArray(data) ? data : [];
   renderStaff(staffMembers);
   renderStaffOptions();
 }
@@ -1240,22 +1829,25 @@ async function fetchSecurityEvents() {
     list.innerHTML = `<p class="text-sm opacity-75">Admin privileges are required to view security events.</p>`;
     return;
   }
-  const res = await fetch(`${API_BASE}${API.securityEvents}`, { headers: authHeaders() });
-  if (!res.ok) {
-    list.innerHTML = `<p class="text-sm opacity-75">Security events are unavailable right now (${res.status}).</p>`;
-    return;
+  try {
+    const { res, data: events } = await apiFetch(API.securityEvents);
+    if (!res.ok) {
+      list.innerHTML = `<p class="text-sm opacity-75">Security events are unavailable right now (${res.status}).</p>`;
+      return;
+    }
+    list.innerHTML = (Array.isArray(events) ? events : []).map((event) => `
+      <article class="notification-card" data-severity="ENDANGERED">
+        <div class="flex items-center justify-between gap-2">
+          <span class="font-bold text-sm font-mono">${escapeHtml(event.event_type)}</span>
+          <span class="freshness">${event.time ? escapeHtml(formatFreshness(event.time)) : ""}</span>
+        </div>
+        <p class="text-xs opacity-85 mt-1">${escapeHtml(event.details || "")}</p>
+        <p class="text-xs font-mono opacity-75 mt-1">Device: ${escapeHtml(event.device_id_attempted || "—")} · IP: ${escapeHtml(event.source_ip || "—")}</p>
+      </article>
+    `).join("") || `<p class="text-sm opacity-75">No device security events recorded.</p>`;
+  } catch {
+    list.innerHTML = `<p class="text-sm opacity-75">Security events could not be loaded. Check your connection.</p>`;
   }
-  const events = await res.json();
-  list.innerHTML = (Array.isArray(events) ? events : []).map((event) => `
-    <article class="notification-card" data-severity="ENDANGERED">
-      <div class="flex items-center justify-between gap-2">
-        <span class="font-bold text-sm font-mono">${escapeHtml(event.event_type)}</span>
-        <span class="freshness">${event.time ? escapeHtml(formatFreshness(event.time)) : ""}</span>
-      </div>
-      <p class="text-xs opacity-85 mt-1">${escapeHtml(event.details || "")}</p>
-      <p class="text-xs font-mono opacity-75 mt-1">Device: ${escapeHtml(event.device_id_attempted || "—")} · IP: ${escapeHtml(event.source_ip || "—")}</p>
-    </article>
-  `).join("") || `<p class="text-sm opacity-75">No device security events recorded.</p>`;
 }
 
 async function fetchReferences() {
@@ -1267,9 +1859,8 @@ async function fetchReferences() {
     return;
   }
   try {
-    const res = await fetch(`${API_BASE}${API.references}`, { headers: authHeaders() });
+    const { res, data: catalog } = await apiFetch(API.references);
     if (!res.ok) throw new Error(`References unavailable (${res.status})`);
-    const catalog = await res.json();
     referenceCatalog = Array.isArray(catalog) ? catalog : [];
     renderReferences();
     if (note) {
@@ -1306,9 +1897,8 @@ async function fetchSpecies() {
     return;
   }
   try {
-    const res = await fetch(`${API_BASE}${API.species}`, { headers: authHeaders() });
+    const { res, data: species } = await apiFetch(API.species);
     if (!res.ok) return;
-    const species = await res.json();
     speciesCatalog = Array.isArray(species) ? species : [];
     renderSpeciesOptions();
   } catch {
@@ -1326,7 +1916,8 @@ function populatePondSelectors() {
     "device-pond-id",
     "provision-pond-id",
     "records-pond-id",
-    "assign-pond-id"
+    "assign-pond-id",
+    "calib-pond-id"
   ];
   targets.forEach((id) => {
     const select = document.getElementById(id);
@@ -1500,7 +2091,7 @@ function renderScaleAndRippleHero() {
       <div class="rsr-hero-panel rsr-hero-panel--static">
         <div class="rsr-hero-card">
           <div class="flex items-center justify-between gap-2">
-            <div class="text-xs font-bold uppercase tracking-widest opacity-75">${preview ? "Simulated Preview" : "Live telemetry"}</div>
+            <div class="text-xs font-bold uppercase tracking-widest opacity-75">${preview ? "Simulated Preview" : "No live telemetry"}</div>
             ${freshnessBadge(meta)}
           </div>
           <h4 class="text-xl font-bold mt-3">${preview ? "Simulated Preview" : "Awaiting / Stale Telemetry"}</h4>
@@ -1688,7 +2279,7 @@ function renderDevices() {
           <span class="pairing-chip ${paired ? "pairing-chip--paired" : "pairing-chip--unpaired"}">${escapeHtml(pairingLabel)}</span>
           <span class="triage-card-meta">Heartbeat <span class="tnum">${escapeHtml(heartbeat.state === "NO_DATA" ? "never" : formatFreshness(device.last_seen_at))}</span> · last seen <span class="tnum">${escapeHtml(formatTimestamp(device.last_seen_at))}</span></span>
         </div>
-        ${calibrationChips ? `<div class="flex flex-wrap items-center gap-2"><span class="calibration-label">Calibration (local)</span>${calibrationChips}</div>` : ""}
+        ${calibrationChips ? `<div class="flex flex-wrap items-center gap-2"><span class="calibration-label">${calibration?.persisted ? "Calibration · saved to server" : "Calibration · local, unverified"}</span>${calibrationChips}</div>` : ""}
         ${actions.length ? `<div class="flex flex-wrap gap-2">${actions.join("")}</div>` : ""}
       </article>`;
   }).join("");
@@ -1705,12 +2296,28 @@ function normalizeNotification(item) {
   const isOpen = item?.alert_status
     ? String(item.alert_status).toLowerCase() === "open"
     : !(item?.is_read || item?.read);
+  const alertKind = security ? "security" : String(item?.alert_kind || (sensor ? "sensor" : "notification"));
+  const lifecycle = item?.lifecycle || {};
+  const lifecycleState = String(
+    lifecycle.state || (isOpen ? "active" : "resolved")
+  ).toLowerCase();
   return {
     id,
     kind: security ? "security" : sensor ? "sensor" : "pond",
+    alertKind,
     severity,
     isOpen,
     high: HIGH_SEVERITIES.has(severity),
+    lifecycleState,
+    acknowledgedAt: lifecycle.acknowledged_at || null,
+    acknowledgedBy: lifecycle.acknowledged_by || null,
+    acknowledgementReason: lifecycle.acknowledgement_reason || null,
+    snoozedUntil: lifecycle.snoozed_until || null,
+    snoozeRemainingSeconds: lifecycle.snooze_remaining_seconds ?? null,
+    snoozeReason: lifecycle.snooze_reason || null,
+    snoozedBy: lifecycle.snoozed_by || null,
+    /* Security events are an immutable ingest log, so they carry no workflow. */
+    canAct: isOpen && alertKind !== "security",
     pondName: findPond(item?.pond_id)?.name || null,
     parameter: item?.affected_parameter || item?.title || "Pond alert",
     actual: item?.actual_reading || null,
@@ -1725,6 +2332,9 @@ function normalizeNotification(item) {
 
 function notificationMatchesFilter(alert) {
   if (notificationFilter === "open") return alert.isOpen;
+  if (notificationFilter === "active") return alert.isOpen && alert.lifecycleState === "active";
+  if (notificationFilter === "acknowledged") return alert.lifecycleState === "acknowledged";
+  if (notificationFilter === "snoozed") return alert.lifecycleState === "snoozed";
   if (notificationFilter === "high") return alert.high;
   if (notificationFilter === "security") return alert.kind === "security";
   return true;
@@ -1735,9 +2345,112 @@ function setNotificationFilter(filter) {
   renderNotifications();
 }
 
+const SNOOZE_PRESETS = [
+  { minutes: 30, label: "30m" },
+  { minutes: 120, label: "2h" },
+  { minutes: 720, label: "12h" },
+  { minutes: 1440, label: "24h" }
+];
+
+const LIFECYCLE_LABELS = {
+  active: "Active",
+  acknowledged: "Acknowledged",
+  snoozed: "Snoozed",
+  resolved: "Resolved"
+};
+
+function lifecycleLabel(state) {
+  return LIFECYCLE_LABELS[String(state || "").toLowerCase()] || "Active";
+}
+
+function snoozeDurationLabel(minutes) {
+  const preset = SNOOZE_PRESETS.find((item) => item.minutes === Number(minutes));
+  return preset ? preset.label : `${Number(minutes) || 0}m`;
+}
+
+function formatRemaining(ms) {
+  const totalMinutes = Math.max(0, Math.round(ms / 60000));
+  if (totalMinutes < 60) return `${totalMinutes}m`;
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (hours < 24) return minutes ? `${hours}h ${minutes}m` : `${hours}h`;
+  const days = Math.floor(hours / 24);
+  const rest = hours % 24;
+  return rest ? `${days}d ${rest}h` : `${days}d`;
+}
+
+function snoozeCountdownText(iso, fallbackSeconds = 0) {
+  const until = iso ? new Date(iso).getTime() : NaN;
+  const ms = Number.isFinite(until) ? until - Date.now() : Number(fallbackSeconds || 0) * 1000;
+  if (ms <= 0) return "Snooze expired · active again";
+  return `Snoozed · ${formatRemaining(ms)} left`;
+}
+
+/* Countdowns tick in place, so a snooze form being typed into is never wiped by
+   a clock update. */
+function tickSnoozeCountdowns() {
+  document.querySelectorAll("[data-snooze-until]").forEach((el) => {
+    el.textContent = snoozeCountdownText(el.dataset.snoozeUntil, 0);
+  });
+}
+
+function snoozeFormFor(alert) {
+  if (!snoozeDraft || snoozeDraft.key !== `${alert.alertKind}:${alert.id}`) return "";
+  const active = snoozeDraft.minutes;
+  return `
+    <div class="snooze-form" data-snooze-form="${escapeHtml(`${alert.alertKind}:${alert.id}`)}">
+      <p class="snooze-form-title">Snooze this alert</p>
+      <div class="snooze-presets" role="group" aria-label="Snooze duration">
+        ${SNOOZE_PRESETS.map((preset) => `
+          <button type="button" class="snooze-preset${preset.minutes === active ? " is-active" : ""}"
+                  data-snooze-minutes="${preset.minutes}" aria-pressed="${preset.minutes === active}"
+                  onclick="pickSnoozeDuration(this)">${preset.label}</button>`).join("")}
+      </div>
+      <label class="snooze-reason-label">
+        <span>Reason (required)</span>
+        <input type="text" data-snooze-reason maxlength="500" value="${escapeHtml(snoozeDraft.reason || "")}"
+               placeholder="e.g. aerator serviced, re-check after feeding" oninput="rememberSnoozeReason(this)" />
+      </label>
+      <p data-snooze-error class="snooze-form-error hidden" role="alert"></p>
+      <div class="snooze-form-actions">
+        <button type="button" class="cta-primary px-3 py-1.5 rounded-full text-xs font-bold" onclick="confirmSnooze('${alert.alertKind}','${safeId(alert.id)}')">Confirm snooze</button>
+        <button type="button" class="lifecycle-action" onclick="closeSnoozeForm()">Cancel</button>
+      </div>
+    </div>`;
+}
+
+function renderAlertLifecycle(alert) {
+  const state = alert.isOpen ? alert.lifecycleState : "resolved";
+  const meta = [];
+  if (alert.acknowledgedAt) {
+    meta.push(`Ack <span class="tnum">${escapeHtml(formatTimestamp(alert.acknowledgedAt))}</span>${alert.acknowledgedBy ? ` by ${escapeHtml(alert.acknowledgedBy)}` : ""}`);
+  }
+  if (alert.snoozedUntil) {
+    meta.push(`<span data-snooze-until="${escapeHtml(alert.snoozedUntil)}">${escapeHtml(snoozeCountdownText(alert.snoozedUntil, alert.snoozeRemainingSeconds))}</span>`);
+    if (alert.snoozeReason) meta.push(`Reason: ${escapeHtml(alert.snoozeReason)}`);
+  }
+  const actions = alert.canAct
+    ? `<div class="alert-lifecycle-actions">
+         <button type="button" class="lifecycle-action" onclick="acknowledgeAlert('${alert.alertKind}','${safeId(alert.id)}')">Ack</button>
+         <button type="button" class="lifecycle-action" onclick="openSnoozeForm('${alert.alertKind}','${safeId(alert.id)}')">Snooze</button>
+       </div>`
+    : alert.alertKind === "security"
+      ? `<span class="alert-lifecycle-note">Ingest log · no acknowledgement workflow</span>`
+      : "";
+  return `
+    <div class="alert-lifecycle">
+      <div class="alert-lifecycle-row">
+        <span class="lifecycle-chip lifecycle-chip--${escapeHtml(state)}">${escapeHtml(lifecycleLabel(state))}</span>
+        ${meta.length ? `<span class="alert-lifecycle-meta">${meta.join(" · ")}</span>` : ""}
+        ${actions}
+      </div>
+      ${snoozeFormFor(alert)}
+    </div>`;
+}
+
 function renderNotificationCard(alert) {
   const kindLabel = alert.kind === "security" ? "Security" : alert.kind === "sensor" ? "Sensor" : "Pond health";
-  const statusLabel = alert.isOpen ? "Open" : "Resolved";
+  const statusLabel = lifecycleLabel(alert.isOpen ? alert.lifecycleState : "resolved");
   const sanityFlagged = alert.sanity.level !== "ok";
   return `
     <article class="notification-card" data-severity="${escapeHtml(sanityFlagged ? "SANITY" : alert.severity)}" data-kind="${alert.kind}">
@@ -1759,12 +2472,13 @@ function renderNotificationCard(alert) {
       </div>
       ${alert.problem ? `<p class="text-xs opacity-85 mt-2">${escapeHtml(alert.problem)}</p>` : ""}
       ${alert.action ? `<p class="text-xs mt-1"><span class="opacity-75">Suggested action:</span> ${escapeHtml(alert.action)}</p>` : ""}
+      ${renderAlertLifecycle(alert)}
     </article>`;
 }
 
 function renderNotifications() {
   const alerts = notifications.map(normalizeNotification);
-  const unread = alerts.filter((alert) => alert.isOpen).length;
+  const unread = alerts.filter((alert) => alert.isOpen && alert.lifecycleState === "active").length;
   ["notif-count-badge", "notif-count-sidebar"].forEach((id) => {
     const el = document.getElementById(id);
     if (!el) return;
@@ -1773,8 +2487,11 @@ function renderNotifications() {
   });
 
   const securityCount = alerts.filter((alert) => alert.kind === "security").length;
+  const acked = alerts.filter((alert) => alert.lifecycleState === "acknowledged").length;
+  const snoozed = alerts.filter((alert) => alert.lifecycleState === "snoozed").length;
+  const open = alerts.filter((alert) => alert.isOpen).length;
   setText("notif-summary", alerts.length
-    ? `${unread} open · ${alerts.length} total · ${securityCount} security`
+    ? `${unread} active · ${acked} acknowledged · ${snoozed} snoozed · ${open} open · ${securityCount} security`
     : "Pond health, sensor, and security alerts in one list.");
 
   document.querySelectorAll("[data-notif-filter]").forEach((button) => {
@@ -1793,6 +2510,100 @@ function renderNotifications() {
   list.innerHTML = visible.length
     ? visible.map(renderNotificationCard).join("")
     : `<p class="text-sm opacity-75">No alerts match this filter.</p>`;
+}
+
+/* --------------------------- alert lifecycle --------------------------- */
+
+function openSnoozeForm(alertKind, alertId) {
+  snoozeDraft = { key: `${alertKind}:${alertId}`, minutes: 120, reason: "" };
+  renderNotifications();
+}
+
+function closeSnoozeForm() {
+  snoozeDraft = null;
+  renderNotifications();
+}
+
+/* Preset buttons toggle in place so a half-typed reason survives the click. */
+function pickSnoozeDuration(button) {
+  if (!snoozeDraft) return;
+  snoozeDraft.minutes = Number(button.dataset.snoozeMinutes) || 120;
+  button.parentElement?.querySelectorAll("[data-snooze-minutes]").forEach((preset) => {
+    const active = preset === button;
+    preset.classList.toggle("is-active", active);
+    preset.setAttribute("aria-pressed", String(active));
+  });
+}
+
+function rememberSnoozeReason(input) {
+  if (snoozeDraft) snoozeDraft.reason = input.value;
+}
+
+async function acknowledgeAlert(alertKind, alertId) {
+  if (guardDemoWrite("acknowledge alerts", "notif-feedback")) return;
+  const data = await requestJsonWithFeedback(
+    API.acknowledgeAlert(alertKind, alertId),
+    "POST",
+    { reason: null },
+    "notif-feedback",
+    "Acknowledge"
+  );
+  if (!data) return;
+  showToast("Alert acknowledged.");
+  await fetchNotifications();
+  await fetchAlertAudit();
+}
+
+/* A snooze is refused without a reason: silencing an alert is a decision that
+   has to be explained for the audit trail. */
+async function confirmSnooze(alertKind, alertId) {
+  const key = `${alertKind}:${alertId}`;
+  const form = document.querySelector(`[data-snooze-form="${key}"]`);
+  const input = form?.querySelector("[data-snooze-reason]");
+  const error = form?.querySelector("[data-snooze-error]");
+  const reason = String(input?.value ?? snoozeDraft?.reason ?? "").trim();
+  if (!reason) {
+    if (error) {
+      error.textContent = "A snooze reason is required.";
+      error.classList.remove("hidden");
+    }
+    input?.focus();
+    return;
+  }
+  if (guardDemoWrite("snooze alerts", "notif-feedback")) return;
+  const minutes = Number(snoozeDraft?.minutes) || 120;
+  const data = await requestJsonWithFeedback(
+    API.snoozeAlert(alertKind, alertId),
+    "POST",
+    { reason, duration_minutes: minutes },
+    "notif-feedback",
+    "Snooze"
+  );
+  if (!data) return;
+  snoozeDraft = null;
+  showToast(`Snoozed for ${snoozeDurationLabel(minutes)}.`);
+  await fetchNotifications();
+  await fetchAlertAudit();
+}
+
+/* The audit trail backs the CSV export. A failure here must never break the
+   alert list, so it degrades to an empty trail instead of throwing. */
+async function fetchAlertAudit() {
+  if (isDemoMode) {
+    alertAuditCache = [];
+    return alertAuditCache;
+  }
+  try {
+    const { res, data } = await apiFetch(API.alertAudit);
+    if (!res.ok) {
+      alertAuditCache = [];
+      return alertAuditCache;
+    }
+    alertAuditCache = Array.isArray(data) ? data : [];
+  } catch {
+    alertAuditCache = [];
+  }
+  return alertAuditCache;
 }
 
 function renderReferences() {
@@ -1948,13 +2759,12 @@ async function fetchHistoricalRecords(pondId) {
     return;
   }
   try {
-    const res = await fetch(`${API_BASE}${API.historicalRecords(targetId)}`, { headers: authHeaders() });
+    const { res, data } = await apiFetch(API.historicalRecords(targetId));
     if (!res.ok) {
       renderHistoricalRecords([]);
       setFeedback("history-feedback", `History is unavailable right now (${res.status}).`, "error");
       return;
     }
-    const data = await res.json();
     renderHistoricalRecords(Array.isArray(data) ? data : []);
   } catch {
     renderHistoricalRecords([]);
@@ -1990,12 +2800,15 @@ function handlePondSelectorChange(pondId) {
 
 /* --------------------------------- charts --------------------------------- */
 
+/* Paints the safe and warning corridors behind the trace. The band colours are
+   the Scale & Ripple palette: lime #C8FF2E for the safe floor and amber for the
+   warning edge, both at low alpha so the reading stays readable. */
 const safeBandPlugin = {
   id: "safeBands",
   beforeDatasetsDraw(chart, _args, pluginOptions) {
     const bands = pluginOptions?.bands;
     const area = chart.chartArea;
-    if (!bands || !area || !chart.scales?.y) return;
+    if (!bands || pluginOptions?.visible === false || !area || !chart.scales?.y) return;
     const paint = (range, color) => {
       if (!range || range[0] === null || range[1] === null) return;
       const top = chart.scales.y.getPixelForValue(range[1]);
@@ -2016,28 +2829,114 @@ function timeframeMinutes() {
   return 24 * 60;
 }
 
-/* Prefer real species limits from /api/monitoring/references, then fall back. */
-function resolveBands(pond, parameter) {
-  const fallback = PARAMETER_BANDS[parameter] || { unit: "", safe: null, warn: null };
-  const speciesName = String(pond?.fish_species || "").toLowerCase();
-  const entry = referenceCatalog.find((item) => {
-    const names = [item.species?.display_name, item.species?.common_name, item.species?.scientific_name]
+/* Species reference bands for one growth stage, cached per stage. A live pond
+   only ever gets bands from this table: when the table has no limit for the
+   parameter the chart says "Thresholds not configured" instead of inventing a
+   corridor. The built-in PARAMETER_BANDS fallback is kept for the demo farm
+   only, where every value is already labelled simulated. */
+async function loadBandCatalog(growthStage) {
+  const stage = String(growthStage || "fingerlings");
+  if (bandCatalogCache.has(stage)) return bandCatalogCache.get(stage);
+  let catalog = [];
+  try {
+    const { res, data } = await apiFetch(API.referencesForStage(stage));
+    if (res.ok) {
+      catalog = Array.isArray(data) ? data : [];
+    }
+  } catch {
+    catalog = [];
+  }
+  bandCatalogCache.set(stage, catalog);
+  return catalog;
+}
+
+function findReferenceLimit(catalog, pond, parameter) {
+  const wanted = String(parameter || "").trim().toLowerCase();
+  const speciesId = String(pond?.species_id || "");
+  const speciesName = String(pond?.fish_species || "").trim().toLowerCase();
+  const entry = catalog.find((item) => {
+    if (speciesId && String(item.species?.id || "") === speciesId) return true;
+    if (!speciesName) return false;
+    return [item.species?.display_name, item.species?.common_name, item.species?.scientific_name]
       .filter(Boolean)
-      .map((name) => String(name).toLowerCase());
-    return names.some((name) => speciesName.includes(name.split(" ")[0]));
+      .map((name) => String(name).toLowerCase())
+      .some((name) => speciesName.includes(name) || name.includes(speciesName));
   });
-  const limit = (entry?.limits || []).find(
-    (row) => String(row.parameter?.label || "").toLowerCase() === parameter.toLowerCase()
+  if (!entry) return null;
+  const limit = (entry.limits || []).find(
+    (row) => String(row.parameter?.label || "").trim().toLowerCase() === wanted
   );
-  if (!limit) return fallback;
-  const pair = (min, max, backup) => (
-    min !== null && min !== undefined && max !== null && max !== undefined ? [min, max] : backup
+  return limit ? { entry, limit } : null;
+}
+
+async function resolveBands(pond, parameter) {
+  const stage = String(pond?.growth_stage || "fingerlings");
+  const catalog = await loadBandCatalog(stage);
+  const match = findReferenceLimit(catalog, pond, parameter);
+  const pair = (min, max) => (
+    min !== null && min !== undefined && max !== null && max !== undefined
+      ? [Number(min), Number(max)]
+      : null
   );
-  return {
-    unit: limit.parameter?.unit || fallback.unit,
-    safe: pair(limit.safe_min, limit.safe_max, fallback.safe),
-    warn: pair(limit.warn_min, limit.warn_max, fallback.warn)
-  };
+  if (match) {
+    const { entry, limit } = match;
+    const safe = pair(limit.safe_min, limit.safe_max);
+    const warn = pair(limit.warn_min, limit.warn_max);
+    return {
+      unit: limit.parameter?.unit || "",
+      safe,
+      warn,
+      configured: Boolean(safe || warn),
+      source: entry.species?.display_name || pond?.fish_species || "",
+      stage,
+      stageLabel: entry.growth_stage_label || stage
+    };
+  }
+  const builtIn = PARAMETER_BANDS[parameter];
+  if (isDemoMode && builtIn) {
+    return {
+      unit: builtIn.unit,
+      safe: builtIn.safe,
+      warn: builtIn.warn,
+      configured: true,
+      source: "built-in demo bands",
+      stage,
+      stageLabel: "Demo sample bands",
+      demo: true
+    };
+  }
+  return { unit: "", safe: null, warn: null, configured: false, source: "", stage, stageLabel: "" };
+}
+
+/* Legend and toggle. "Thresholds not configured" is the honest answer when the
+   species table has no limit for this parameter at this growth stage. */
+function renderBandLegend(bands) {
+  const legend = document.getElementById("chart-band-legend");
+  const toggle = document.getElementById("chart-band-toggle");
+  const usable = Boolean(bands?.configured && (bands.safe || bands.warn));
+  if (toggle) {
+    toggle.disabled = !usable;
+    toggle.classList.toggle("is-active", usable && showChartBands);
+    toggle.setAttribute("aria-pressed", String(usable && showChartBands));
+    toggle.textContent = !usable ? "No bands" : showChartBands ? "Bands on" : "Bands off";
+  }
+  if (!legend) return;
+  if (!usable) {
+    legend.innerHTML = `<span class="chart-legend-item chart-legend-item--missing">Thresholds not configured</span>`;
+    return;
+  }
+  const unit = bands.unit ? ` ${bands.unit}` : "";
+  const swatch = (tone, text) => `<span class="chart-legend-item"><i class="chart-legend-swatch chart-legend-swatch--${tone}"></i>${escapeHtml(text)}</span>`;
+  legend.innerHTML = [
+    bands.safe ? swatch("safe", `Safe ${bands.safe[0]}–${bands.safe[1]}${unit}`) : "",
+    bands.warn ? swatch("warn", `Warning ${bands.warn[0]}–${bands.warn[1]}${unit}`) : "",
+    bands.stageLabel ? `<span class="chart-legend-item chart-legend-item--stage">${escapeHtml(bands.stageLabel)}</span>` : ""
+  ].filter(Boolean).join("");
+}
+
+function toggleChartBands() {
+  showChartBands = !showChartBands;
+  loadParameterChart();
 }
 
 function demoHistorySeries(pond, parameter) {
@@ -2063,7 +2962,7 @@ async function loadHistory(pond, parameter) {
   if (isDemoMode && pond.demo) {
     series = demoHistorySeries(pond, parameter);
   } else {
-    const res = await fetch(`${API_BASE}${API.pondHistory(pond.id, parameter, timeframe)}`, { headers: authHeaders() });
+    const { res, data } = await apiFetch(API.pondHistory(pond.id, parameter, timeframe));
     if (res.ok) {
       const rows = await res.json();
       series = (Array.isArray(rows) ? rows : [])
@@ -2112,12 +3011,8 @@ async function loadParameterChart() {
   }
 
   const series = await loadHistory(pond, parameter);
-  const bands = resolveBands(pond, parameter);
-  if (legend) {
-    legend.textContent = bands.safe
-      ? `Bands · safe ${bands.safe[0]}–${bands.safe[1]} ${bands.unit} · warning ${bands.warn?.[0] ?? "…"}–${bands.warn?.[1] ?? "…"} ${bands.unit}`
-      : "";
-  }
+  const bands = await resolveBands(pond, parameter);
+  renderBandLegend(bands);
   if (empty) {
     empty.textContent = series.length
       ? ""
@@ -2147,7 +3042,7 @@ async function loadParameterChart() {
       maintainAspectRatio: false,
       plugins: {
         legend: { labels: { color: "#FFF8E7" } },
-        safeBands: { bands }
+        safeBands: { bands, visible: showChartBands && bands.configured }
       },
       scales: chartScaleOptions(bands.unit)
     },
@@ -2295,8 +3190,8 @@ async function renderExplain(force = false) {
     explanation = demoExplanation(pond);
   } else {
     try {
-      const res = await fetch(`${API_BASE}${API.explainPond(pond.id)}`, { headers: authHeaders() });
-      if (res.ok) explanation = await res.json();
+      const { res, data } = await apiFetch(API.explainPond(pond.id));
+      if (res.ok) explanation = data;
     } catch {
       explanation = null;
     }
@@ -2426,12 +3321,14 @@ async function handleWizardPondStep() {
     return;
   }
 
-  const res = await fetch(`${API_BASE}${API.ponds}`, {
-    method: "POST",
-    headers: authHeaders(),
-    body: JSON.stringify(payload)
-  });
-  const data = await res.json().catch(() => ({}));
+  let res;
+  let data;
+  try {
+    ({ res, data } = await apiFetch(API.ponds, { method: "POST", payload }));
+  } catch (error) {
+    setFeedback("ponds-feedback", apiErrorMessage(error, "Pond creation"), "error");
+    return;
+  }
   if (!res.ok) {
     setFeedback("ponds-feedback", data.detail || `Pond creation failed (${res.status}).`, "error");
     return;
@@ -2466,12 +3363,14 @@ async function generateWizardKeys() {
   const requested = Number(document.getElementById("provision-count")?.value) || 1;
   const count = Math.min(10, Math.max(1, Math.round(requested)));
   setFeedback("provision-error", "");
-  const res = await fetch(`${API_BASE}${API.devices}`, {
-    method: "POST",
-    headers: authHeaders(),
-    body: JSON.stringify({ count })
-  });
-  const data = await res.json().catch(() => ({}));
+  let res;
+  let data;
+  try {
+    ({ res, data } = await apiFetch(API.devices, { method: "POST", payload: { count } }));
+  } catch (error) {
+    setFeedback("provision-error", apiErrorMessage(error, "Device creation"), "error");
+    return;
+  }
   if (!res.ok) {
     setFeedback("provision-error", data.detail || `Device creation failed (${res.status}).`, "error");
     return;
@@ -2495,16 +3394,21 @@ async function pairWizardDevice() {
     setFeedback("provision-pair-feedback", "Create or choose a pond before pairing.", "error");
     return;
   }
-  const res = await fetch(`${API_BASE}${API.pairDevice}`, {
-    method: "POST",
-    headers: authHeaders(),
-    body: JSON.stringify({
-      device_id: draft.device_id,
-      pairing_code: draft.pairing_code,
-      pond_id: Number(pondId)
-    })
-  });
-  const data = await res.json().catch(() => ({}));
+  let res;
+  let data;
+  try {
+    ({ res, data } = await apiFetch(API.pairDevice, {
+      method: "POST",
+      payload: {
+        device_id: draft.device_id,
+        pairing_code: draft.pairing_code,
+        pond_id: Number(pondId)
+      }
+    }));
+  } catch (error) {
+    setFeedback("provision-pair-feedback", apiErrorMessage(error, "Pairing"), "error");
+    return;
+  }
   if (!res.ok) {
     setFeedback("provision-pair-feedback", data.detail || `Pairing failed (${res.status}).`, "error");
     return;
@@ -2563,8 +3467,12 @@ async function checkFirstPacket() {
   await fetchDevices();
   const pondId = wizardPondId || document.getElementById("provision-pond-id")?.value || "";
   if (pondId) {
-    const res = await fetch(`${API_BASE}${API.pondLatest(pondId)}`, { headers: authHeaders() });
-    if (res.ok) latestPondCache.set(String(pondId), await res.json());
+    try {
+      const { res, data } = await apiFetch(API.pondLatest(pondId));
+      if (res.ok) latestPondCache.set(String(pondId), data);
+    } catch {
+      /* The selector change still works; the next refresh retries. */
+    }
   }
 
   const pondDevices = devices.filter((device) => String(device.pond_id ?? "") === String(pondId));
@@ -2664,11 +3572,14 @@ function downloadProvisionKeys() {
 
 async function issuePairingCode(deviceId) {
   if (guardDemoWrite("issue pairing codes")) return;
-  const res = await fetch(`${API_BASE}${API.pairingCode(deviceId)}`, {
-    method: "POST",
-    headers: authHeaders()
-  });
-  const data = await res.json().catch(() => ({}));
+  let res;
+  let data;
+  try {
+    ({ res, data } = await apiFetch(API.pairingCode(deviceId), { method: "POST" }));
+  } catch (error) {
+    setFeedback("device-actions-feedback", apiErrorMessage(error, "Pairing code"), "error");
+    return;
+  }
   if (!res.ok) {
     setFeedback("device-actions-feedback", data.detail || `Pairing code failed (${res.status}).`, "error");
     return;
@@ -2678,11 +3589,14 @@ async function issuePairingCode(deviceId) {
 
 async function unpairDevice(deviceId) {
   if (guardDemoWrite("unpair devices")) return;
-  const res = await fetch(`${API_BASE}${API.device(deviceId)}`, {
-    method: "DELETE",
-    headers: authHeaders()
-  });
-  const data = await res.json().catch(() => ({}));
+  let res;
+  let data;
+  try {
+    ({ res, data } = await apiFetch(API.device(deviceId), { method: "DELETE" }));
+  } catch (error) {
+    setFeedback("device-actions-feedback", apiErrorMessage(error, "Unpair"), "error");
+    return;
+  }
   if (!res.ok) {
     setFeedback("device-actions-feedback", data.detail || `Unpair failed (${res.status}).`, "error");
     return;
@@ -2706,12 +3620,14 @@ async function handleCreateStaff(event) {
     password: document.getElementById("staff-password")?.value,
     role: document.getElementById("staff-role")?.value || "farmer"
   };
-  const res = await fetch(`${API_BASE}${API.createStaff}`, {
-    method: "POST",
-    headers: authHeaders(),
-    body: JSON.stringify(payload)
-  });
-  const data = await res.json().catch(() => ({}));
+  let res;
+  let data;
+  try {
+    ({ res, data } = await apiFetch(API.createStaff, { method: "POST", payload }));
+  } catch (error) {
+    setFeedback("staff-feedback", apiErrorMessage(error, "Staff creation"), "error");
+    return;
+  }
   if (!res.ok) {
     setFeedback("staff-feedback", data.detail || `Staff creation failed (${res.status}).`, "error");
     return;
@@ -2757,17 +3673,22 @@ async function submitManualEntry(event) {
     return;
   }
 
-  const res = await fetch(`${API_BASE}${API.manualIngest}`, {
-    method: "POST",
-    headers: authHeaders(),
-    body: JSON.stringify({
-      pond_id: pondId,
-      ammonia_total: ammoniaValue,
-      dissolved_oxygen: doValue,
-      is_demo: false
-    })
-  });
-  const data = await res.json().catch(() => ({}));
+  let res;
+  let data;
+  try {
+    ({ res, data } = await apiFetch(API.manualIngest, {
+      method: "POST",
+      payload: {
+        pond_id: pondId,
+        ammonia_total: ammoniaValue,
+        dissolved_oxygen: doValue,
+        is_demo: false
+      }
+    }));
+  } catch (error) {
+    setFeedback("manual-entry-feedback", apiErrorMessage(error, "Saving"), "error");
+    return;
+  }
   if (!res.ok) {
     setFeedback("manual-entry-feedback", data.detail || `Saving failed (${res.status}).`, "error");
     return;
@@ -2793,16 +3714,19 @@ async function handlePairDevice(event) {
     setFeedback("device-feedback", "Register a pond before pairing a device.", "error");
     return;
   }
-  const res = await fetch(`${API_BASE}${API.pairDevice}`, {
-    method: "POST",
-    headers: authHeaders(),
-    body: JSON.stringify({
-      device_id: document.getElementById("pair-device-id")?.value?.trim(),
-      pairing_code: document.getElementById("pairing-code")?.value?.trim(),
-      pond_id: pondId
-    })
-  });
-  const data = await res.json().catch(() => ({}));
+  const payload = {
+    device_id: document.getElementById("pair-device-id")?.value?.trim(),
+    pairing_code: document.getElementById("pairing-code")?.value?.trim(),
+    pond_id: pondId
+  };
+  let res;
+  let data;
+  try {
+    ({ res, data } = await apiFetch(API.pairDevice, { method: "POST", payload }));
+  } catch (error) {
+    setFeedback("device-feedback", apiErrorMessage(error, "Pairing"), "error");
+    return;
+  }
   if (!res.ok) {
     setFeedback("device-feedback", data.detail || `Pairing failed (${res.status}).`, "error");
     return;
@@ -2810,6 +3734,11 @@ async function handlePairDevice(event) {
   setFeedback("device-feedback", `Device ${data.device_id} paired.`, "ok");
   event.target.reset();
   await fetchDevices();
+}
+
+async function refreshPondViews() {
+  await refreshPondLatest();
+  renderAll();
 }
 
 /* PATCH /api/ponds/{pond_id} — species, growth stage and staff assignment. */
@@ -2834,21 +3763,12 @@ async function handleUpdatePondAssignments(event) {
   const speciesId = document.getElementById("assign-species")?.value;
   if (speciesId) payload.species_id = speciesId;
 
-  const res = await fetch(`${API_BASE}${API.pond(pondId)}`, {
-    method: "PATCH",
-    headers: authHeaders(),
-    body: JSON.stringify(payload)
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    setFeedback("assignment-feedback", data.detail || `Assignment update failed (${res.status}).`, "error");
-    return;
-  }
+  const data = await requestJsonWithFeedback(API.pond(pondId), "PATCH", payload, "assignment-feedback", "Assignment update");
+  if (!data) return;
   setFeedback("assignment-feedback", `Pond ${data.pond_id_code || pondId} updated (${data.growth_stage || payload.growth_stage}).`, "ok");
   showToast("Pond assignments saved.");
   await fetchPonds();
-  await refreshPondLatest();
-  renderAll();
+  await refreshPondViews();
   loadPondAssignmentForm(pondId);
 }
 
@@ -2879,20 +3799,14 @@ async function submitGrowthRecord(event) {
   const speciesId = document.getElementById("growth-species")?.value;
   if (speciesId) payload.species_id = speciesId;
 
-  const res = await fetch(`${API_BASE}${API.growth}`, {
-    method: "POST",
-    headers: authHeaders(),
-    body: JSON.stringify(payload)
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    setFeedback("growth-feedback", data.detail || `Growth record failed (${res.status}).`, "error");
-    return;
-  }
+  const data = await requestJsonWithFeedback(API.growth, "POST", payload, "growth-feedback", "Growth record");
+  if (!data) return;
   setFeedback("growth-feedback", `Saved ${payload.average_weight_g} g average weight${payload.feeding_rate_kg !== null ? ` at ${payload.feeding_rate_kg} kg/day` : ""}.`, "ok");
   showToast("Growth record saved.");
   event.target.reset();
   populateGrowthSpeciesOptions();
+  await fetchPonds();
+  await refreshPondViews();
 }
 
 function handleRecordsPondChange(pondId) {
@@ -2900,6 +3814,338 @@ function handleRecordsPondChange(pondId) {
   handlePondSelectorChange(pondId);
   populateGrowthSpeciesOptions();
   fetchHistoricalRecords(pondId);
+}
+
+/* --------------------------- alert routing --------------------------- */
+
+/* Reads the dispatcher's own configuration. The payload is stripped of secrets
+   server-side (host only, no URL path, no keys, no numbers), so this function
+   only renders it. */
+async function loadAlertChannels() {
+  const body = document.getElementById("alert-channels-body");
+  if (!body) return;
+  setFeedback("alert-channels-feedback", "");
+  if (!isAdmin()) {
+    body.innerHTML = `<p class="text-sm opacity-75">Admin privileges are required to review alert routing.</p>`;
+    return;
+  }
+  if (isDemoMode) {
+    body.innerHTML = `<p class="text-sm opacity-75">Demo preview · alert routing is configured on the server. Sign in as an admin to review this farm's channels and send a test alert.</p>`;
+    return;
+  }
+  body.innerHTML = `<p class="text-sm opacity-75">Loading routing settings…</p>`;
+  try {
+    const { res, data } = await apiFetch(API.alertChannels);
+    if (!res.ok) {
+      body.innerHTML = `<p class="text-sm opacity-75">Routing settings are unavailable right now (${res.status}).</p>`;
+      return;
+    }
+    alertChannelsCache = data;
+    body.innerHTML = renderAlertChannels(alertChannelsCache);
+  } catch {
+    body.innerHTML = `<p class="text-sm opacity-75">Routing settings could not be loaded. Check your connection.</p>`;
+  }
+}
+
+function renderAlertChannels(payload) {
+  const severities = (payload.dispatch_severities || []).join(" / ") || "none configured";
+  const cooldown = payload.cooldown_minutes ?? "—";
+  return `
+    <div class="channel-summary">
+      <div class="channel-summary-item"><span>Severity routing</span><strong>${escapeHtml(severities)}</strong></div>
+      <div class="channel-summary-item"><span>Cooldown per pond + alert</span><strong>${escapeHtml(String(cooldown))} min</strong></div>
+      <div class="channel-summary-item"><span>Dispatch state</span><strong>${payload.any_channel_ready ? "At least one channel ready" : "No channel configured"}</strong></div>
+    </div>
+    <div class="channel-list">
+      ${(payload.channels || []).map(renderChannelRow).join("")}
+    </div>
+    <p class="section-note">Severity routing means an alert only leaves the building for those statuses. A repeat of the same pond and alert type inside the cooldown is suppressed, not queued.</p>`;
+}
+
+function renderChannelRow(channel) {
+  const tone = channel.configured ? "ready" : channel.optional ? "optional" : "off";
+  const label = channel.configured ? "Configured" : channel.optional ? "Optional · off by default" : "Not configured";
+  const extras = [];
+  if (channel.target) extras.push(`Target: <strong>${escapeHtml(channel.target)}</strong>`);
+  if (channel.signing && channel.signing !== "not_applicable") extras.push(`Signing: ${escapeHtml(String(channel.signing))}`);
+  if (channel.recipient_count) extras.push(`${escapeHtml(String(channel.recipient_count))} recipient(s)`);
+  return `
+    <article class="channel-row" data-channel="${escapeHtml(channel.id)}">
+      <div class="channel-row-head">
+        <span class="channel-name">${escapeHtml(channel.label)}</span>
+        <span class="channel-chip channel-chip--${tone}">${escapeHtml(label)}</span>
+      </div>
+      <p class="channel-detail">${escapeHtml(channel.detail || "")}</p>
+      ${extras.length ? `<p class="channel-meta">${extras.join(" · ")}</p>` : ""}
+    </article>`;
+}
+
+/* Uses the existing admin-only dispatcher test route, so it exercises the real
+   severity + cooldown rules instead of showing a fake success message. */
+async function sendTestAlert() {
+  if (guardDemoWrite("send test alerts", "alert-channels-feedback")) return;
+  if (!isAdmin()) {
+    setFeedback("alert-channels-feedback", "Admin privileges are required.", "error");
+    return;
+  }
+  const pondId = Number(selectedPondId);
+  if (!pondId) {
+    setFeedback("alert-channels-feedback", "Select a pond before sending a test alert.", "error");
+    return;
+  }
+  setFeedback("alert-channels-feedback", "Sending…");
+  const data = await requestJsonWithFeedback(API.testDispatch, "POST", {
+    pond_id: pondId,
+    alert_type: "manual_test",
+    severity: "ALERT",
+    message: `Test alert from the dashboard at ${new Date().toISOString()}.`
+  }, "alert-channels-feedback", "Test alert");
+  if (!data) return;
+  const outcome = String(data.outcome || "");
+  const messages = {
+    sent: `Sent via ${(data.channels_sent || []).join(", ") || "a configured channel"}.`,
+    suppressed_cooldown: "Suppressed by the cooldown — a test for this pond already went out inside the window.",
+    skipped_severity: "Not dispatched: ALERT is below the configured severity threshold.",
+    skipped_unconfigured: "Nothing was sent: no webhook, SMS or WhatsApp channel is configured.",
+    failed: `Every configured channel refused it${data.reason ? ` (${data.reason})` : ""}.`
+  };
+  setFeedback(
+    "alert-channels-feedback",
+    messages[outcome] || `Outcome: ${outcome || "unknown"}.`,
+    outcome === "sent" ? "ok" : "error"
+  );
+}
+
+/* ------------------------------ CSV export ------------------------------ */
+
+/* Spreadsheet formula injection guard. Excel, Sheets and LibreOffice execute a
+   cell that starts with =, +, - or @, so every such cell is prefixed with an
+   apostrophe and stays text. Quoting is added only where CSV requires it. */
+function csvCell(value) {
+  const text = value === null || value === undefined ? "" : String(value);
+  const guarded = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+  return /[",\r\n]/.test(guarded) ? `"${guarded.replaceAll('"', '""')}"` : guarded;
+}
+
+function csvRow(cells) {
+  return cells.map(csvCell).join(",");
+}
+
+function csvTime(iso) {
+  if (!iso) return "";
+  const stamp = new Date(iso);
+  return Number.isNaN(stamp.getTime()) ? "" : stamp.toISOString();
+}
+
+function csvSlug(value) {
+  return String(value ?? "").trim().replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "pond";
+}
+
+function csvStamp() {
+  const now = new Date();
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
+}
+
+function downloadCsv(filename, rows) {
+  const body = rows.map(csvRow).join("\r\n");
+  const blob = new Blob([`\uFEFF${body}\r\n`], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+function exportPrefix() {
+  return isDemoMode ? "rain-demo" : "rain";
+}
+
+/* Shared export pipeline: live fetches share the same auth header, status toast
+   and connection-error toast, and demo mode never touches the network. Returns
+   null when the request failed (a toast is already shown).
+   @param {string} path
+   @param {Array<any>|null} demoRows
+   @param {keyof ExportCollectionResponse} itemsKey
+   @returns {Promise<Array<any>|null>}
+ */
+async function loadExportRecords(path, demoRows, itemsKey) {
+  if (isDemoMode) return demoRows;
+  try {
+    const { res, data } = await apiFetch(path);
+    if (!res.ok) {
+      showToast(`Export failed (${res.status}).`, "error");
+      return null;
+    }
+    return Array.isArray(data?.[itemsKey]) ? data[itemsKey] : [];
+  } catch {
+    showToast("Export failed. Check your connection.", "error");
+    return null;
+  }
+}
+
+/* Shared CSV writer: header row, body rows and the consistent file name. */
+function buildCsvAndDownload(prefix, slug, headerRows, dataRows) {
+  downloadCsv(`${exportPrefix()}-${prefix}-${slug}-${csvStamp()}.csv`, [headerRows, ...dataRows]);
+}
+
+/* (a) Water-quality log for the selected pond and timeframe. */
+async function exportTelemetryCsv() {
+  const pond = selectedPond();
+  if (!pond) {
+    showToast("Select a pond before exporting.", "error");
+    return;
+  }
+  const meta = [
+    pond.pond_id_code || pond.id,
+    pond.name,
+    pond.fish_species || "unassigned",
+    pond.growth_stage || "unassigned",
+    timeframe
+  ];
+  let demoReadings = null;
+  if (isDemoMode && pond.demo) {
+    demoReadings = [];
+    ["Dissolved oxygen", "pH", "Temperature"].forEach((parameter) => {
+      demoHistorySeries(pond, parameter).forEach((point) => {
+        demoReadings.push({
+          parameter_name: parameter,
+          value: point.value,
+          unit: PARAMETER_BANDS[parameter]?.unit || "",
+          source_type: "demo",
+          timestamp: point.timestamp
+        });
+      });
+    });
+  }
+  const readings = await loadExportRecords(
+    API.pondReadings(pond.id, timeframe),
+    demoReadings,
+    "readings"
+  );
+  if (!readings) return;
+  if (!readings.length) {
+    showToast(`No ${timeframe} readings for ${pond.name} to export.`, "error");
+    return;
+  }
+  const header = [
+    "Pond ID", "Pond name", "Species", "Growth stage", "Timeframe",
+    "Parameter", "Value", "Unit", "Source", "Reading time (UTC)", "Data"
+  ];
+  const rows = readings.map((reading) => [
+    ...meta,
+    reading.parameter_name,
+    reading.value,
+    reading.unit || "",
+    reading.source_type || "",
+    csvTime(reading.timestamp),
+    isDemoMode ? "demo (simulated)" : "live"
+  ]);
+  buildCsvAndDownload("telemetry", `${csvSlug(meta[0])}-${timeframe}`, header, rows);
+  showToast(`Exported ${readings.length} readings · ${pond.name}.`);
+}
+
+/* (b) Every alert with its lifecycle state, followed by the ack / snooze trail. */
+async function exportAlertsCsv() {
+  const alerts = notifications.map(normalizeNotification);
+  if (!alerts.length) {
+    showToast("No alerts to export yet.", "error");
+    return;
+  }
+  const audit = (await fetchAlertAudit()) || [];
+  const header = [
+    "Record", "Pond", "Alert ID", "Kind", "Parameter", "Severity", "State",
+    "Action", "Reason", "Duration (min)", "Snoozed until", "Performed by", "Time (UTC)"
+  ];
+  const rows = alerts.map((alert) => [
+    "alert",
+    alert.pondName || "",
+    alert.id,
+    alert.alertKind,
+    alert.parameter,
+    alert.severity,
+    alert.isOpen ? alert.lifecycleState : "resolved",
+    "",
+    alert.snoozeReason || "",
+    "",
+    csvTime(alert.snoozedUntil),
+    alert.snoozedBy || alert.acknowledgedBy || "",
+    csvTime(alert.timestamp)
+  ]);
+  audit.forEach((entry) => {
+    rows.push([
+      "action",
+      entry.pond_name || "",
+      entry.alert_id,
+      entry.alert_kind,
+      "",
+      "",
+      "",
+      entry.action,
+      entry.reason || "",
+      entry.duration_minutes ?? "",
+      csvTime(entry.snoozed_until),
+      entry.performed_by || "",
+      csvTime(entry.performed_at)
+    ]);
+  });
+  buildCsvAndDownload("alerts-audit", `all-ponds-${notificationFilter}`, header, rows);
+  showToast(`Exported ${alerts.length} alerts and ${audit.length} lifecycle actions.`);
+}
+
+/* (c) Harvest / growth records for the pond selected in Growth & History. */
+async function exportGrowthCsv() {
+  const pondId = document.getElementById("records-pond-id")?.value || selectedPondId;
+  const pond = findPond(pondId) || selectedPond();
+  if (!pond) {
+    showToast("Select a pond before exporting.", "error");
+    return;
+  }
+  const demoRecords = isDemoMode
+    ? demoGrowthRecords.filter((row) => String(row.pond_id) === String(pond.id))
+    : null;
+  const records = await loadExportRecords(API.growthRecords(pond.id), demoRecords, "records");
+  if (!records) return;
+  if (!records.length) {
+    showToast(`No growth records for ${pond.name} to export.`, "error");
+    return;
+  }
+  const header = [
+    "Pond ID", "Pond name", "Species", "Growth stage", "Average weight (g)",
+    "Estimated count", "Feeding rate (kg/day)", "Notes", "Recorded at (UTC)", "Data"
+  ];
+  const rows = records.map((record) => [
+    pond.pond_id_code || pond.id,
+    pond.name,
+    record.species_id || pond.fish_species || "",
+    pond.growth_stage || "",
+    record.average_weight_g,
+    record.estimated_count ?? "",
+    record.feeding_rate_kg ?? "",
+    record.notes || "",
+    csvTime(record.recorded_at),
+    isDemoMode ? "demo (simulated)" : "live"
+  ]);
+  buildCsvAndDownload("growth", `${csvSlug(pond.pond_id_code || pond.id)}-all-time`, header, rows);
+  showToast(`Exported ${records.length} growth records · ${pond.name}.`);
+}
+
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = {
+    refreshAllData,
+    exportGrowthCsv,
+    exportTelemetryCsv,
+    exportAlertsCsv,
+    loadExportRecords,
+    buildCsvAndDownload,
+    apiFetch,
+    ApiWakeError,
+    saveSnapshotCache,
+    readSnapshotCache,
+    clearSnapshotCache,
+    setSnapshotCacheInfo
+  };
 }
 
 async function refreshAllData() {
@@ -2911,16 +4157,38 @@ async function refreshAllData() {
     fetchStaff(),
     fetchSecurityEvents(),
     fetchReferences(),
-    fetchSpecies()
+    fetchSpecies(),
+    fetchAlertAudit()
   ]);
-  await refreshPondLatest();
-  renderAll();
-  if (chartTab === "correlation") await loadCorrelationChart();
-  else await loadParameterChart();
-
-  // A per-section failure stays in its own section; only a total outage is global.
-  if (!ponds.length && results.some((result) => result.status === "rejected")) {
+  try {
+    await refreshPondLatest();
+  } catch (error) {
+    console.warn("Unable to refresh latest pond readings.", error);
     showDashboardError("The dashboard could not reach the API. Check that the backend is running, then refresh.");
+  }
+  try {
+    renderAll();
+  } catch (error) {
+    console.warn("Unable to render the dashboard.", error);
+    showDashboardError("The dashboard could not render its data. Refresh the page to recover.");
+  }
+  try {
+    if (chartTab === "correlation") await loadCorrelationChart();
+    else await loadParameterChart();
+  } catch (error) {
+    console.warn("Unable to load the chart.", error);
+  }
+
+  // A cold start shows the snapshot banner (with fresh data) instead of an
+  // error; only a total outage with nothing cached is a global error.
+  if (!ponds.length && results.some((result) => result.status === "rejected")) {
+    if (snapshotCacheInfo && readSnapshotCache()) {
+      showDashboardError("The backend is unreachable. Showing the cached snapshot until it wakes.");
+    } else if (!document.getElementById("wake-banner")?.classList.contains("hidden")) {
+      showDashboardError("");
+    } else {
+      showDashboardError("The dashboard could not reach the API. Check that the backend is running, then refresh.");
+    }
   }
 }
 
@@ -2932,23 +4200,45 @@ document.addEventListener("DOMContentLoaded", async () => {
       closeSidebarMenu();
     }
   });
-  window.addEventListener("resize", () => {
-    if (window.innerWidth >= 768) closeSidebarMenu();
-  });
+  window.addEventListener("resize", syncSidebarForViewport);
 
   loadCalibrationStore();
+  // Snooze countdowns tick in place; no re-render, so open forms keep focus.
+  snoozeTickTimer = setInterval(tickSnoozeCountdowns, 30000);
   syncUserHud();
   setDemoChrome();
   renderReferences();
   // The reference catalogue is public, so the fish database fills in before login.
-  fetchReferences();
+  const referencesPromise = fetchReferences().catch((error) => {
+    console.warn("Unable to load initial references.", error);
+  });
   if (localStorage.getItem(TOKEN_KEY)) {
-    try {
-      await loadCurrentUser();
-      await refreshAllData();
-      showSection("overview");
-    } catch {
-      logout();
+    let verified = false;
+    for (let attempt = 1; attempt <= 3 && !verified; attempt += 1) {
+      try {
+        await loadCurrentUser();
+        verified = true;
+      } catch (error) {
+        // Only a rejected token is an auth failure. A waking or unreachable
+        // backend must not sign the operator out; retry the verification.
+        if (error?.isAuthError) {
+          logout();
+          showDashboardError("Your session has expired. Sign in again.");
+          await referencesPromise;
+          return;
+        }
+        showDashboardError("The backend is waking up or unreachable. Retrying in a few seconds…");
+        if (attempt < 3) await sleepWithJitter(backoffBaseMs() * attempt);
+      }
+    }
+    if (verified) {
+      try {
+        await refreshAllData();
+        showSection("overview");
+      } catch (error) {
+        console.warn("Initial dashboard load failed.", error);
+      }
     }
   }
+  await referencesPromise;
 });

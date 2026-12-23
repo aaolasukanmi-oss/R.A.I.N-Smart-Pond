@@ -189,6 +189,23 @@ def list_devices(
     ]
 
 
+def _user_can_read_device(db: Session, user: User, device: Device) -> bool:
+    """Read access mirrors list_devices: the owning farm's admins, the admin
+    who created the device, and the manager / farmer assigned to its pond."""
+    if user.role == "admin":
+        return _admin_can_manage_device(db, user, device)
+    if user.role not in {"farmer", "manager"} or device.pond_id is None or device.status != "paired":
+        return False
+    pond = db.query(Pond).filter(Pond.id == device.pond_id).first()
+    if pond is None:
+        return False
+    if user.farm_id is not None and user.farm_id != pond.farm_id:
+        return False
+    if user.role == "farmer":
+        return pond.farmer_id == user.id
+    return pond.manager_id == user.id
+
+
 @router.get("/status/{device_id}")
 def get_device_status(
     device_id: str,
@@ -198,7 +215,8 @@ def get_device_status(
     device = db.query(Device).filter(
         Device.device_id == device_id.strip().upper()
     ).first()
-    if device is None:
+    # Missing and not-yours answer alike, so a device id cannot be probed.
+    if device is None or not _user_can_read_device(db, current_user, device):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Device ID not found.")
     return _device_result(device, db)
 
@@ -289,6 +307,8 @@ def unpair_device(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    # Unpairing is destructive: only an admin bound to the device's farm, and
+    # only when they are the admin who paired it, may remove it.
     device = db.query(Device).filter(Device.device_id == device_id.strip().upper()).with_for_update().first()
     if device is None or device.status != "paired" or device.pond_id is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Paired device not found.")
@@ -298,6 +318,7 @@ def unpair_device(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Paired device not found.")
     if (
         current_user.role != "admin"
+        or not _admin_owns_farm(db, current_user, device.farm_id)
         or _device_pairing_owner_admin_id(db, device) != current_user.id
     ):
         raise HTTPException(

@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from pydantic import BaseModel, Field
 from typing import Literal, Optional
 
@@ -19,9 +19,10 @@ class MonitoringSystemCreate(BaseModel):
     monitoring_frequency: str = "Per hour"  # "Per minute", "Per hour", "Per day"
 
 class MonitoringSystemResponse(BaseModel):
+    """A monitoring system, never including its ingest secret (api_key)."""
+
     id: int
     system_id_code: str
-    api_key: str
     farm_id: int
     monitoring_frequency: str
     is_active: int
@@ -87,7 +88,41 @@ class PondResponse(BaseModel):
     farmer_id: Optional[int]
     pond_status: str
     health_status: str
+    do_probe_calibrated_at: Optional[date] = None
+    kit_calibrated_at: Optional[date] = None
+    recalibrate_days: Optional[int] = None
+    calibration_updated_at: Optional[datetime] = None
     registration_date: datetime
 
     class Config:
         from_attributes = True
+
+class PondCalibrationUpdate(BaseModel):
+    """Partial update of a pond's probe calibration record.
+
+    A field left out of the request keeps its stored value; a field sent as
+    null clears it. recalibrate_days is bounded so a typo cannot schedule the
+    next calibration years away.
+    """
+
+    do_probe_calibrated_at: Optional[date] = None
+    kit_calibrated_at: Optional[date] = None
+    recalibrate_days: Optional[int] = Field(default=None, ge=1, le=365)
+
+
+class PondCalibrationResponse(BaseModel):
+    """What the API stored for a pond, plus the due dates derived from it.
+
+    is_persisted is always true here: the flag exists so the dashboard can drop
+    its "local record only" warning on an explicit server statement rather than
+    on a successful-looking response.
+    """
+
+    pond_id: int
+    do_probe_calibrated_at: Optional[date] = None
+    kit_calibrated_at: Optional[date] = None
+    recalibrate_days: int = 90
+    calibration_updated_at: Optional[datetime] = None
+    do_probe_next_due: Optional[date] = None
+    kit_next_due: Optional[date] = None
+    is_persisted: bool = True
