@@ -1057,9 +1057,6 @@ function previewManualSanity() {
     `).join("");
   }
   setHidden("manual-sanity-warning", !findings.length);
-  setHidden("manual-sanity-confirm-row", !findings.length);
-  const confirmBox = document.getElementById("manual-confirm-out-of-bounds");
-  if (!findings.length && confirmBox) confirmBox.checked = false;
   return findings;
 }
 
@@ -3666,9 +3663,8 @@ async function submitManualEntry(event) {
   /* A value outside the physical range is far more likely to be a kit or probe
      fault than a pond reading, so it is never saved silently. */
   const findings = previewManualSanity();
-  const confirmed = Boolean(document.getElementById("manual-confirm-out-of-bounds")?.checked);
-  if (findings.length && !confirmed) {
-    setFeedback("manual-entry-feedback", "This reading is outside the physically plausible range. Confirm it before saving.", "error");
+  if (findings.some((finding) => finding.level === "impossible")) {
+    setFeedback("manual-entry-feedback", "This reading is outside the possible range. Re-test and enter a corrected value.", "error");
     document.getElementById("manual-sanity-warning")?.scrollIntoView({ block: "nearest" });
     return;
   }
@@ -3700,8 +3696,6 @@ async function submitManualEntry(event) {
   showToast(`Test kit saved · ${recorded}`);
   if (ammoniaInput) ammoniaInput.value = "";
   if (doInput) doInput.value = "";
-  const confirmBox = document.getElementById("manual-confirm-out-of-bounds");
-  if (confirmBox) confirmBox.checked = false;
   previewManualSanity();
   await refreshAllData();
 }

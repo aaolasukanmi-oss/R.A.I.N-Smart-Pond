@@ -87,8 +87,22 @@ def register_admin(payload: AdminRegisterRequest, db: Session = Depends(get_db))
     }
 
 @router.post("/reset-password")
-def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.username == payload.username).first()
+def reset_password(
+    payload: ResetPasswordRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    normalized_username = payload.username.strip().lower()
+    client_ip = request.client.host if request.client else "unknown"
+    username_hash = hashlib.sha256(normalized_username.encode("utf-8")).hexdigest()
+    rate_keys = (f"reset:ip:{client_ip}", f"reset:username:{username_hash}")
+    attempt_id = rate_limiter.check(
+        rate_keys,
+        limit=5,
+        window_seconds=15 * 60,
+        detail="Too many reset attempts. Try again in 15 minutes.",
+    )
+    user = db.query(User).filter(func.lower(User.username) == normalized_username).first()
     if not user or not user.recovery_code_hash:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -108,6 +122,7 @@ def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db))
 
     db.commit()
     db.refresh(user)
+    rate_limiter.release(rate_keys, attempt_id)
 
     return {
         "message": "Password has been reset successfully.",

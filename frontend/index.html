@@ -8,9 +8,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;700;800&family=IBM+Plex+Mono:wght@500;600;700&family=Unbounded:wght@600;800;900&display=swap" rel="stylesheet" />
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="tailwind.css" />
 </head>
 <body class="antialiased min-h-screen">
 
@@ -403,20 +403,16 @@
             </div>
             <div>
               <label for="manual-ammonia" class="block text-xs font-semibold uppercase mb-1.5">Ammonia, total</label>
-              <input type="number" step="0.01" id="manual-ammonia" oninput="previewManualSanity()" placeholder="e.g., 0.25" class="w-full px-3.5 py-2.5 border rounded-xl text-sm" />
+              <input type="number" step="0.01" id="manual-ammonia" min="0" max="50" oninput="previewManualSanity()" placeholder="e.g., 0.25" class="w-full px-3.5 py-2.5 border rounded-xl text-sm" />
               <p class="unit-hint">mg/L · total ammonia (NH₃ + NH₄⁺) from your test kit</p>
             </div>
             <div>
               <label for="manual-do" class="block text-xs font-semibold uppercase mb-1.5">Dissolved Oxygen</label>
-              <input type="number" step="0.1" id="manual-do" oninput="previewManualSanity()" placeholder="e.g., 6.4" class="w-full px-3.5 py-2.5 border rounded-xl text-sm" />
+              <input type="number" step="0.1" id="manual-do" min="0" max="20" oninput="previewManualSanity()" placeholder="e.g., 6.4" class="w-full px-3.5 py-2.5 border rounded-xl text-sm" />
               <p class="unit-hint">mg/L · optional if your kit cannot test DO</p>
             </div>
             <p class="section-note">Only Ammonia and Dissolved Oxygen can be saved from the test kit. Fill at least one.</p>
             <div id="manual-sanity-warning" class="sanity-warning hidden" role="alert" aria-live="polite"></div>
-            <label id="manual-sanity-confirm-row" for="manual-confirm-out-of-bounds" class="sanity-confirm hidden">
-              <input type="checkbox" id="manual-confirm-out-of-bounds" />
-              <span>I re-checked this value on a fresh test kit and want to save it anyway. It stays flagged as out-of-bounds.</span>
-            </label>
             <button type="submit" class="cta-primary w-full py-3 font-bold rounded-full text-sm">Save Test Kit Readings</button>
             <p id="manual-entry-feedback" class="hidden text-sm" role="status"></p>
           </form>

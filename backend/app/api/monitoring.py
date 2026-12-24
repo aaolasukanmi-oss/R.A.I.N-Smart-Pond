@@ -111,8 +111,9 @@ class HardwarePayload(BaseModel):
 
 class ManualReadingPayload(BaseModel):
     pond_id: int
-    ammonia_total: Optional[float] = None
-    dissolved_oxygen: Optional[float] = None  # Optional: only submitted if tested with a kit
+    # Same physical limits as the dashboard (mg/L).
+    ammonia_total: Optional[float] = Field(None, ge=0, le=50, allow_inf_nan=False)
+    dissolved_oxygen: Optional[float] = Field(None, ge=0, le=20, allow_inf_nan=False)  # Optional: only submitted if tested with a kit
     is_demo: bool = False
 
 class GrowthRecordPayload(BaseModel):
