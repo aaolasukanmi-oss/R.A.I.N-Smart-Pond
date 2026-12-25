@@ -337,7 +337,7 @@ const PHYSICAL_BOUNDS = {
 /* A sanity warning is a data-quality verdict. It ranks below a water-quality
    one and must never be rendered as ENDANGERED. */
 const SANITY_RANK = { ok: 0, suspect: 1, impossible: 2 };
-const SANITY_LABEL = "Sensor Dropout / Sanity Warning";
+const SANITY_LABEL = "Sensor connection lost";
 const SANITY_ALERT_PATTERN = /stuck|dropout|physical|fault|missing data/i;
 
 /* Calibration dates are persisted per pond by the API
@@ -688,8 +688,8 @@ function buildSparklineSvg(points, status = "") {
     : upper === "WARNING" || upper === "ALERT"
       ? "#D97706"
       : upper === "SAFE"
-        ? "#0E7448"
-        : "#0B5D7A";
+        ? "#15803D"
+        : "#0D9488";
   return `<div class="sparkline-wrap" aria-hidden="true"><svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><polyline fill="none" stroke="${stroke}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="${coords}" /></svg></div>`;
 }
 
@@ -2193,21 +2193,33 @@ function renderTriage() {
     const selected = String(pond.id) === String(selectedPondId);
     const meta = pondFreshnessMeta(pond);
     const heartbeat = getFreshnessMeta(pondHeartbeat(pond), { sourceType: "heartbeat" });
+    const latest = latestFor(pond);
+    const note = latest?.assessment?.problem_description
+      || (meta.isFresh ? "Conditions are monitored normally." : "Current pond conditions cannot be confirmed.");
+    const spark = isDemoMode && pond.demo
+      ? buildSparklineSvg(demoHistorySeries(pond, "Dissolved oxygen"), status)
+      : buildSparklineSvg(historyCache.get(`${pond.id}|Dissolved oxygen|${timeframe}`), status);
     return `
       <button type="button"
               class="triage-card triage-card--${status.toLowerCase()}${selected ? " is-selected" : ""}"
               onclick="handlePondSelectorChange('${safeId(pond.id)}')"
               aria-pressed="${selected}">
         <span class="triage-card-top">
-          <span class="triage-card-name">${escapeHtml(pond.name)}</span>
-          <span class="triage-card-flags">${statusBadge(status)}${freshnessNote(meta)}${sanityBadge(pondSanity(pond))}</span>
+          <span>
+            <span class="triage-card-name block">${escapeHtml(pond.name)}</span>
+            <span class="triage-card-meta">${escapeHtml(pond.pond_id_code || pond.id)} · ${escapeHtml(pond.fish_species || "Species unassigned")}</span>
+          </span>
+          <span class="triage-card-flags">${statusBadge(status)}</span>
         </span>
-        <span class="triage-card-meta">${escapeHtml(pond.pond_id_code || pond.id)} · ${escapeHtml(pond.fish_species || "Species unassigned")}</span>
+        <span class="pond-card-hero">
+          <span class="pond-card-value${meta.isFresh ? "" : " reading--stale"}">${escapeHtml(latestReadingSummary(pond))}</span>
+          <span style="width:92px;flex-shrink:0">${spark}</span>
+        </span>
+        <span class="pond-card-note">${escapeHtml(note)}</span>
         <span class="triage-card-top">
-          <span class="pond-metric text-xs font-bold${meta.isFresh ? "" : " reading--stale"}">${escapeHtml(latestReadingSummary(pond))}</span>
           ${freshnessBadge(meta)}
+          <span class="triage-card-meta">Sensor ${escapeHtml(heartbeat.state === "NO_DATA" ? "never connected" : formatFreshness(pondHeartbeat(pond)))}</span>
         </span>
-        <span class="triage-card-meta">Updated <span class="tnum">${escapeHtml(formatTimestamp(pondFreshness(pond)))}</span> · sensor <span class="tnum">${escapeHtml(heartbeat.state === "NO_DATA" ? "never connected" : formatFreshness(pondHeartbeat(pond)))}</span></span>
       </button>`;
   }).join("");
 }
@@ -2317,10 +2329,10 @@ function renderScaleAndRippleHero() {
       <div class="rsr-hero-panel rsr-hero-panel--static">
         <div class="rsr-hero-card">
           <div class="flex items-center justify-between gap-2">
-            <div class="text-xs font-bold uppercase tracking-widest opacity-75">${preview ? "Simulated Preview" : "No live telemetry"}</div>
+            <div class="text-xs font-bold uppercase tracking-widest opacity-75">${preview ? "Simulated Preview" : "No recent sensor readings"}</div>
             ${freshnessBadge(meta)}
           </div>
-          <h4 class="text-xl font-bold mt-3">${preview ? "Simulated Preview" : "Awaiting / Stale Telemetry"}</h4>
+          <h4 class="text-xl font-bold mt-3">${preview ? "Simulated Preview" : "Waiting for current readings"}</h4>
           <p class="text-sm mt-2 leading-relaxed">${escapeHtml(reason)}</p>
           <div class="text-xs font-mono mt-3 opacity-80 tnum">Last known reading ${escapeHtml(lastSeen)} · heartbeat ${escapeHtml(heartbeat.state === "NO_DATA" ? "never" : heartbeat.label)}</div>
         </div>
@@ -3304,7 +3316,7 @@ function renderBandLegend(bands) {
   }
   if (!legend) return;
   if (!usable) {
-    legend.innerHTML = `<span class="chart-legend-item chart-legend-item--missing">Thresholds not configured</span>`;
+    legend.innerHTML = `<span class="chart-legend-item chart-legend-item--missing">Safe limits have not been configured</span>`;
     return;
   }
   const unit = bands.unit ? ` ${bands.unit}` : "";
@@ -3488,9 +3500,9 @@ async function loadParameterChart() {
       datasets: [{
         label: `${pond.name} · ${formatParameterLabel(parameter)}${unit ? ` (${unit})` : ""}`,
         data: series.map((point) => point.value),
-        borderColor: "#0B5D7A",
-        backgroundColor: "rgba(11, 93, 122, 0.12)",
-        pointBackgroundColor: "#0B5D7A",
+        borderColor: "#0D9488",
+        backgroundColor: "rgba(13, 148, 136, 0.12)",
+        pointBackgroundColor: "#0D9488",
         pointRadius: series.length > 36 ? 0 : 3.5,
         pointHoverRadius: 6,
         borderWidth: 2.5,
@@ -3595,7 +3607,7 @@ async function loadCorrelationChart() {
       datasets: [{
         label: `${formatParameterLabel(paramY)} vs ${formatParameterLabel(paramX)}`,
         data: pairs.map((pair) => ({ x: pair.temperature, y: pair.oxygen })),
-        backgroundColor: "#0B5D7A",
+        backgroundColor: "#0369A1",
         borderColor: "#FFFFFF",
         borderWidth: 1,
         pointRadius: 5,
