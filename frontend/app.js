@@ -387,6 +387,9 @@ let alertAuditCache = [];
 let alertChannelsCache = null;
 /* The last snapshot rendered, for the cache indicator and its disclaimers. */
 let snapshotCacheInfo = null;
+/* Last successful live sync timestamp and chart error tracking. */
+let lastSyncAt = null;
+let lastHistoryError = false;
 
 /* /api/auth/me is the only source of currentUser. The demo preview borrows this
    read-only stand-in instead, so demo fixtures never reach auth state. */
@@ -609,8 +612,85 @@ function showAuthError(message = "") {
 function showDashboardError(message = "") {
   const el = document.getElementById("dashboard-error");
   if (!el) return;
-  el.textContent = message;
+  const textEl = typeof el.querySelector === "function" ? el.querySelector("#dashboard-error-text") : null;
+  if (textEl) textEl.textContent = message;
+  else el.textContent = message;
   el.classList.toggle("hidden", !message);
+  const retry = typeof el.querySelector === "function" ? el.querySelector("#dashboard-error-retry") : null;
+  if (retry) retry.classList.toggle("hidden", !message);
+}
+
+function setOfflineState(isOffline) {
+  const banner = document.getElementById("offline-banner");
+  if (!banner) return;
+  banner.classList.toggle("hidden", !isOffline);
+  if (isOffline) {
+    const syncText = lastSyncAt
+      ? `Last synced ${formatFreshness(lastSyncAt)} (${formatTimestamp(lastSyncAt)}). Readings below are cached and may not reflect current pond conditions.`
+      : "Live pond readings cannot be updated until your connection returns. Do not rely on outdated data to judge pond safety.";
+    setText("offline-banner-detail", syncText);
+  }
+}
+
+function updateLastSyncLabel() {
+  if (isDemoMode) {
+    setText("last-sync-label", "Demo preview · simulated data");
+    return;
+  }
+  setText("last-sync-label", lastSyncAt
+    ? `Synced ${formatFreshness(lastSyncAt)} (${formatTimestamp(lastSyncAt)})`
+    : "Not synced yet");
+}
+
+function emptyStateHtml(icon, title, body, actionHtml = "") {
+  return `
+    <div class="empty-state" role="status">
+      <div class="empty-state-icon" aria-hidden="true">${escapeHtml(icon)}</div>
+      <p class="empty-state-title">${escapeHtml(title)}</p>
+      <p class="empty-state-body">${escapeHtml(body)}</p>
+      ${actionHtml ? `<div class="flex flex-wrap justify-center gap-2 mt-2">${actionHtml}</div>` : ""}
+    </div>`;
+}
+
+function formatParameterLabel(name) {
+  const text = String(name || "");
+  if (/^ammonia,\s*total$/i.test(text)) return "Ammonia, total (NH₃ + NH₄⁺)";
+  return text;
+}
+
+function trendIndicator(trend) {
+  const raw = String(trend || "").toLowerCase();
+  if (raw === "rising") return `<span class="trend-pill" aria-label="Trend rising">↗ Rising</span>`;
+  if (raw === "falling") return `<span class="trend-pill" aria-label="Trend falling">↘ Falling</span>`;
+  if (raw === "stable") return `<span class="trend-pill" aria-label="Trend stable">→ Stable</span>`;
+  return "";
+}
+
+function buildSparklineSvg(points, status = "") {
+  const valid = (Array.isArray(points) ? points : [])
+    .map((p) => Number(p?.value))
+    .filter((v) => Number.isFinite(v));
+  if (valid.length < 2) return "";
+  const min = Math.min(...valid);
+  const max = Math.max(...valid);
+  const span = max - min || 1;
+  const w = 160;
+  const h = 32;
+  const pad = 3;
+  const coords = valid.map((val, idx) => {
+    const x = pad + (idx / (valid.length - 1)) * (w - pad * 2);
+    const y = h - pad - ((val - min) / span) * (h - pad * 2);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(" ");
+  const upper = String(status || "").toUpperCase();
+  const stroke = upper === "DANGER" || upper === "ENDANGERED" || upper === "CRITICAL"
+    ? "#B91C1C"
+    : upper === "WARNING" || upper === "ALERT"
+      ? "#D97706"
+      : upper === "SAFE"
+        ? "#0E7448"
+        : "#0B5D7A";
+  return `<div class="sparkline-wrap" aria-hidden="true"><svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><polyline fill="none" stroke="${stroke}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="${coords}" /></svg></div>`;
 }
 
 function showDevicesError(message = "") {
@@ -1060,11 +1140,31 @@ function previewManualSanity() {
   return findings;
 }
 
+/* Non-color status labels and icons: backend enum values stay untouched. */
+function displayStatusLabel(status = "") {
+  const upper = String(status || "").trim().toUpperCase();
+  if (upper === "ENDANGERED" || upper === "CRITICAL" || upper === "DANGER") return "CRITICAL";
+  if (upper === "ALERT" || upper === "WARNING" || upper === "WATCH") return "WARNING";
+  if (upper === "STALE") return "STALE DATA";
+  if (upper === "DATA UNAVAILABLE" || upper === "NO_DATA" || upper === "NO DATA" || upper === "INCOMPLETE") return "NO DATA";
+  if (upper === "SAFE" || upper === "HEALTHY") return "SAFE";
+  return upper || "UNKNOWN";
+}
+
+function displayStatusIcon(status = "") {
+  const label = displayStatusLabel(status);
+  if (label === "SAFE") return "✓";
+  if (label === "WARNING") return "⚠";
+  if (label === "CRITICAL") return "✕";
+  if (label === "STALE DATA") return "◷";
+  return "⊘";
+}
+
 function statusStateClass(status = "") {
   const upper = String(status).toUpperCase();
   if (upper === "SAFE" || upper === "HEALTHY") return "rsr-state--safe";
-  if (upper === "ALERT" || upper === "WATCH") return "rsr-state--warning";
-  if (upper === "ENDANGERED" || upper === "CRITICAL") return "rsr-state--danger";
+  if (upper === "ALERT" || upper === "WATCH" || upper === "WARNING") return "rsr-state--warning";
+  if (upper === "ENDANGERED" || upper === "CRITICAL" || upper === "DANGER") return "rsr-state--danger";
   if (upper === "STALE") return "rsr-state--stale";
   return "rsr-state--unavailable";
 }
@@ -1078,7 +1178,9 @@ function paramStatusClass(status = "") {
 }
 
 function statusBadge(status, extra = "") {
-  return `<span class="rsr-badge ${statusStateClass(status)} px-2.5 py-1 rounded-full text-[10px] font-extrabold ${extra}">${escapeHtml(status)}</span>`;
+  const label = displayStatusLabel(status);
+  const icon = displayStatusIcon(status);
+  return `<span class="rsr-badge ${statusStateClass(status)}${extra ? ` ${extra}` : ""}"><span aria-hidden="true">${icon}</span> ${escapeHtml(label)}</span>`;
 }
 
 /* Alert severities arrive as ALERT / HIGH / ENDANGERED / CRITICAL. */
@@ -1087,6 +1189,15 @@ function severityStateClass(severity = "") {
   if (upper === "HIGH" || upper === "CRITICAL" || upper === "ENDANGERED" || upper === "DANGER") return "rsr-state--danger";
   if (upper === "ALERT" || upper === "WARNING" || upper === "MEDIUM") return "rsr-state--warning";
   return "rsr-state--stale";
+}
+
+function displaySeverityLabel(severity = "") {
+  const upper = String(severity).toUpperCase();
+  if (upper === "ENDANGERED" || upper === "CRITICAL" || upper === "DANGER") return "CRITICAL";
+  if (upper === "HIGH") return "HIGH";
+  if (upper === "ALERT" || upper === "WARNING") return "WARNING";
+  if (upper === "INFO") return "INFO";
+  return upper || "INFO";
 }
 
 /* Transient confirmation for writes; the section feedback line stays put. */
@@ -1117,9 +1228,13 @@ function switchAuthTab(tab) {
 function togglePassword(inputId, btn) {
   const input = document.getElementById(inputId);
   if (!input) return;
-  const next = input.type === "password" ? "text" : "password";
-  input.type = next;
-  if (btn) btn.textContent = next === "password" ? "👁️" : "🙈";
+  const showing = input.type !== "password";
+  input.type = showing ? "password" : "text";
+  if (btn) {
+    btn.textContent = showing ? "Show" : "Hide";
+    btn.setAttribute("aria-pressed", String(!showing));
+    btn.setAttribute("aria-label", showing ? "Show password" : "Hide password");
+  }
 }
 
 /* Drawer state lives on the drawer itself (.is-open), so the open transform
@@ -1146,9 +1261,11 @@ function closeSidebarMenu() {
 function toggleAdminGroup() {
   const group = document.getElementById("admin-nav-group");
   const chevron = document.getElementById("admin-group-chevron");
+  const toggle = document.getElementById("admin-group-toggle");
   if (!group) return;
   const collapsed = group.classList.toggle("hidden");
   if (chevron) chevron.textContent = collapsed ? "▸" : "▾";
+  if (toggle) toggle.setAttribute("aria-expanded", String(!collapsed));
 }
 
 function showSection(sectionKey) {
@@ -1930,22 +2047,127 @@ function populatePondSelectors() {
 
 /* Empty-farm onboarding leads with Create pond / Pair device; the sample preview
    is the quiet secondary and only appears while there is nothing live to triage. */
+function updateTopbarPondPill() {
+  const pill = document.getElementById("topbar-selected-pond");
+  if (!pill) return;
+  const pond = selectedPond();
+  if (!pond) {
+    pill.textContent = "No pond selected";
+    return;
+  }
+  const code = pond.pond_id_code || pond.id;
+  pill.textContent = `${code} · ${pond.name}`;
+}
+
 function renderOnboarding() {
   const empty = ponds.length === 0;
   setHidden("onboarding-banner", !empty);
   if (!empty) return;
   setText("onboarding-title", isDemoMode ? "Demo farm is empty" : "No ponds registered yet");
   setText("onboarding-copy", isDemoMode
-    ? "Exit the demo to create a pond or pair a device."
-    : "Create your first pond or pair a device to start live triage. Sample data stays a read-only preview.");
+    ? "Exit the demo to create a pond or pair a sensor."
+    : "Create your first pond or pair a sensor to start live monitoring. Sample data stays a read-only preview.");
+}
+
+function renderAttentionAlerts() {
+  const container = document.getElementById("attention-alerts-strip");
+  if (!container) return;
+  if (!ponds.length && !notifications.length) {
+    container.innerHTML = "";
+    return;
+  }
+  const openAlerts = notifications
+    .map(normalizeNotification)
+    .filter((alert) => alert.isOpen && alert.lifecycleState !== "resolved");
+
+  const severityOrder = (alert) => {
+    if (alert.sanity?.level !== "ok") return 2;
+    if (HIGH_SEVERITIES.has(alert.severity)) return 0;
+    if (alert.severity === "ALERT" || alert.severity === "WARNING") return 1;
+    return 3;
+  };
+  openAlerts.sort((a, b) => severityOrder(a) - severityOrder(b));
+
+  const criticalOrWarning = openAlerts.slice(0, 4);
+  if (!criticalOrWarning.length) {
+    const stalePonds = ponds.filter((pond) => pondStatus(pond) === "STALE");
+    if (stalePonds.length) {
+      container.innerHTML = stalePonds.slice(0, 3).map((pond) => `
+        <article class="attention-card attention-card--stale">
+          <div class="attention-card-head">
+            <span class="attention-card-title">${escapeHtml(pond.name)}</span>
+            ${statusBadge("STALE")}
+          </div>
+          <p class="attention-card-meta">${escapeHtml(pond.fish_species || "Species unassigned")} · Current pond conditions cannot be confirmed because readings are old or missing.</p>
+          <div class="attention-card-rec"><strong>Recommended action:</strong> Check sensor power/connectivity or record a manual test-kit reading.</div>
+          <div class="attention-card-actions">
+            <button type="button" onclick="handlePondSelectorChange('${safeId(pond.id)}'); showSection('monitoring');" class="cta-primary btn-sm">View Pond</button>
+            <button type="button" onclick="handlePondSelectorChange('${safeId(pond.id)}'); showSection('manual-entry');" class="btn-secondary btn-sm">Log Manual Test</button>
+          </div>
+        </article>`).join("");
+      return;
+    }
+    container.innerHTML = `
+      <div class="attention-card" style="border-left-color:var(--safe);background:var(--safe-bg);border-color:var(--safe-border);">
+        <div class="attention-card-head">
+          <span class="attention-card-title">✓ No urgent alerts right now</span>
+          <span class="rsr-badge rsr-state--safe">✓ All clear</span>
+        </div>
+        <p class="attention-card-meta">Continue routine monitoring and keep sensors online to verify pond safety.</p>
+      </div>`;
+    return;
+  }
+
+  container.innerHTML = criticalOrWarning.map((alert) => {
+    const isSanity = alert.sanity?.level !== "ok";
+    const cardTone = isSanity ? "stale" : HIGH_SEVERITIES.has(alert.severity) ? "critical" : "warning";
+    const sevBadge = isSanity
+      ? sanityBadge(alert.sanity)
+      : statusBadge(HIGH_SEVERITIES.has(alert.severity) ? "CRITICAL" : "WARNING");
+    const pondObj = alert.pondId ? findPond(alert.pondId) : null;
+    const speciesLabel = pondObj?.fish_species || "";
+    const meta = getFreshnessMeta(alert.timestamp, { sourceType: freshnessSourceType(alert.source) });
+    const ackLabel = alert.lifecycleState === "acknowledged"
+      ? `Acknowledged${alert.acknowledgedBy ? ` by ${alert.acknowledgedBy}` : ""}`
+      : alert.lifecycleState === "snoozed"
+        ? "Snoozed"
+        : "Needs acknowledgement";
+    return `
+      <article class="attention-card attention-card--${cardTone}">
+        <div class="attention-card-head">
+          <span class="attention-card-title">${escapeHtml(alert.pondName || "Farm Alert")}${speciesLabel ? ` · ${escapeHtml(speciesLabel)}` : ""}</span>
+          ${sevBadge}
+        </div>
+        <p class="attention-card-meta">
+          <strong>${escapeHtml(formatParameterLabel(alert.parameter))}</strong>
+          ${alert.actual ? ` · Reading: <strong class="tnum">${escapeHtml(alert.actual)}</strong>` : ""}
+          ${alert.recommended ? ` · Limit: <span class="tnum">${escapeHtml(alert.recommended)}</span>` : ""}
+        </p>
+        <p class="attention-card-meta tnum">
+          ${escapeHtml(formatFreshness(alert.timestamp))} (${escapeHtml(formatTimestamp(alert.timestamp))}) · ${escapeHtml(meta.state === "NO_DATA" ? "No timestamp" : meta.label)} · <strong>${escapeHtml(ackLabel)}</strong>
+        </p>
+        ${alert.action ? `<div class="attention-card-rec"><strong>Recommended action:</strong> ${escapeHtml(alert.action)}</div>` : ""}
+        <div class="attention-card-actions">
+          ${alert.pondId ? `<button type="button" onclick="handlePondSelectorChange('${safeId(alert.pondId)}'); showSection('monitoring');" class="cta-primary btn-sm">View Pond</button>` : ""}
+          ${alert.canAct && alert.lifecycleState !== "acknowledged" ? `<button type="button" onclick="acknowledgeAlert('${alert.alertKind}','${safeId(alert.id)}')" class="btn-secondary btn-sm">Acknowledge</button>` : ""}
+          ${alert.pondId ? `<button type="button" onclick="handlePondSelectorChange('${safeId(alert.pondId)}'); showSection('pond-records');" class="btn-secondary btn-sm">View History</button>` : `<button type="button" onclick="showSection('notifications')" class="btn-secondary btn-sm">View All Alerts</button>`}
+        </div>
+      </article>`;
+  }).join("");
 }
 
 function renderTriage() {
+  renderAttentionAlerts();
   const strip = document.getElementById("triage-strip");
   if (!strip) return;
   if (!ponds.length) {
-    strip.innerHTML = `<p class="text-sm opacity-75">No ponds yet. Triage fills in as soon as a pond is registered.</p>`;
-    setText("triage-headline", "Nothing to triage yet");
+    strip.innerHTML = emptyStateHtml(
+      "≈",
+      "No ponds registered yet",
+      "Add your first pond to begin monitoring water quality and sensor freshness.",
+      `<button type="button" onclick="showSection('ponds-manage')" class="cta-primary btn-sm">Create First Pond</button>`
+    );
+    setText("triage-headline", "Nothing to review yet");
     return;
   }
 
@@ -1956,10 +2178,15 @@ function renderTriage() {
     acc[status] = (acc[status] || 0) + 1;
     return acc;
   }, {});
-  const summary = ["ENDANGERED", "ALERT", "STALE", "SAFE"]
-    .filter((status) => counts[status])
-    .map((status) => `${counts[status]} ${status.toLowerCase()}`);
-  setText("triage-headline", summary.length ? summary.join(" · ") : "Nothing to triage yet");
+  const summary = [
+    ["ENDANGERED", "critical"],
+    ["ALERT", "warning"],
+    ["STALE", "stale data"],
+    ["SAFE", "safe"]
+  ]
+    .filter(([status]) => counts[status])
+    .map(([status, label]) => `${counts[status]} ${label}`);
+  setText("triage-headline", summary.length ? summary.join(" · ") : "No ponds registered yet");
 
   strip.innerHTML = ranked.map((pond) => {
     const status = pondStatus(pond);
@@ -1975,12 +2202,12 @@ function renderTriage() {
           <span class="triage-card-name">${escapeHtml(pond.name)}</span>
           <span class="triage-card-flags">${statusBadge(status)}${freshnessNote(meta)}${sanityBadge(pondSanity(pond))}</span>
         </span>
-        <span class="triage-card-meta">${escapeHtml(pond.pond_id_code || pond.id)} · ${escapeHtml(pond.fish_species || "species unassigned")}</span>
+        <span class="triage-card-meta">${escapeHtml(pond.pond_id_code || pond.id)} · ${escapeHtml(pond.fish_species || "Species unassigned")}</span>
         <span class="triage-card-top">
           <span class="pond-metric text-xs font-bold${meta.isFresh ? "" : " reading--stale"}">${escapeHtml(latestReadingSummary(pond))}</span>
           ${freshnessBadge(meta)}
         </span>
-        <span class="triage-card-meta">Last seen <span class="tnum">${escapeHtml(formatTimestamp(pondFreshness(pond)))}</span> · heartbeat <span class="tnum">${escapeHtml(heartbeat.state === "NO_DATA" ? "never" : formatFreshness(pondHeartbeat(pond)))}</span></span>
+        <span class="triage-card-meta">Updated <span class="tnum">${escapeHtml(formatTimestamp(pondFreshness(pond)))}</span> · sensor <span class="tnum">${escapeHtml(heartbeat.state === "NO_DATA" ? "never connected" : formatFreshness(pondHeartbeat(pond)))}</span></span>
       </button>`;
   }).join("");
 }
@@ -1997,12 +2224,13 @@ function renderOverviewSnapshot() {
     setText("overview-pond-status-note", "Triage appears here once a pond reports a reading.");
     const emptyStatus = document.getElementById("overview-pond-status");
     if (emptyStatus) {
-      emptyStatus.textContent = "NO POND";
-      emptyStatus.className = "rsr-badge rsr-state--unavailable px-3 py-1 rounded-full text-xs font-extrabold";
+      emptyStatus.textContent = "⊘ NO POND";
+      emptyStatus.className = "rsr-badge rsr-state--unavailable";
     }
     if (inspectBtn) inspectBtn.disabled = true;
     setFreshnessChip("overview-latest-freshness", null);
-    setText("overview-last-seen", "Last seen — · heartbeat never");
+    setText("overview-last-seen", "Last reading — · Last sensor connection: never");
+    updateTopbarPondPill();
     return;
   }
 
@@ -2024,29 +2252,30 @@ function renderOverviewSnapshot() {
   setText("overview-latest-meta", [
     ph ? `pH ${ph.value}` : null,
     temp ? `Temp ${temp.value} ${temp.unit || "°C"}` : null,
-    meta.isFresh ? formatFreshness(pondFreshness(pond)) : "not current"
+    meta.isFresh ? `Updated ${formatFreshness(pondFreshness(pond))}` : "Reading is outdated — verify pond directly"
   ].filter(Boolean).join(" · ") || "No sensor or test-kit reading available.");
   const latestValueEl = document.getElementById("overview-latest-value");
   if (latestValueEl) latestValueEl.classList.toggle("reading--stale", !meta.isFresh);
   setFreshnessChip("overview-latest-freshness", meta);
-  setText("overview-last-seen", `Last seen ${formatTimestamp(pondFreshness(pond))} · heartbeat ${heartbeat.state === "NO_DATA" ? "never" : formatFreshness(pondHeartbeat(pond))}`);
+  setText("overview-last-seen", `Updated ${formatTimestamp(pondFreshness(pond))} · Last sensor connection: ${heartbeat.state === "NO_DATA" ? "never" : formatFreshness(pondHeartbeat(pond))}`);
 
   const statusEl = document.getElementById("overview-pond-status");
   if (statusEl) {
-    statusEl.textContent = status;
-    statusEl.className = `rsr-badge ${statusStateClass(status)} px-3 py-1 rounded-full text-xs font-extrabold`;
+    statusEl.textContent = `${displayStatusIcon(status)} ${displayStatusLabel(status)}`;
+    statusEl.className = `rsr-badge ${statusStateClass(status)}`;
   }
   setText("overview-pond-status-note",
     (pondSanity(pond).level !== "ok"
-      ? "SENSOR DROPOUT — "
+      ? "SENSOR DATA ISSUE — "
       : meta.isFresh
         ? ""
         : meta.state === "STALE"
-          ? "Stale reading — "
-          : "DATA UNAVAILABLE — ")
+          ? "Stale data — current conditions cannot be confirmed. "
+          : "No current data — ")
     + (latest?.assessment?.problem_description
       || `${pond.growth_stage || "unassigned"} stage · ${stockSummary(pond)}`));
   if (inspectBtn) inspectBtn.disabled = false;
+  updateTopbarPondPill();
   renderExplainHint();
 }
 
@@ -2111,19 +2340,19 @@ function renderScaleAndRippleHero() {
     ? "Well-mixed column; surface and mid-depth oxygen remain supportive."
     : "Watch stratification; verify aeration before evening.";
 
-  container.innerHTML = `
-    <div class="rsr-hero-panel">
-      <div class="rsr-hero-card">
-        <div class="text-xs font-bold uppercase tracking-widest opacity-75">Dissolved oxygen</div>
-        <div class="text-4xl font-mono font-bold mt-2">${escapeHtml(doValue)} <span class="text-base">mg/L</span></div>
-        <span class="rsr-badge ${statusStateClass(status)} inline-flex mt-3 px-3 py-1 rounded-full text-xs font-extrabold">${status}</span>
-      </div>
-      <div class="rsr-hero-card">
-        <div class="text-xs font-bold uppercase tracking-widest opacity-75">Derived column profile</div>
-        <p class="text-sm mt-2 leading-relaxed">${escapeHtml(stratNote)}</p>
-        <div class="text-xs font-mono mt-3 opacity-80 tnum">${escapeHtml(pond.fish_species || "Species unassigned")} · ${escapeHtml(pond.growth_stage || "stage unassigned")} · updated <span class="freshness">${escapeHtml(formatFreshness(pondFreshness(pond)))}</span> (${escapeHtml(lastSeen)})</div>
-      </div>
-    </div>`;
+    container.innerHTML = `
+      <div class="rsr-hero-panel">
+        <div class="rsr-hero-card">
+          <div class="text-xs font-bold uppercase tracking-widest" style="color:var(--muted)">Dissolved oxygen</div>
+          <div class="text-4xl font-mono font-bold mt-2">${escapeHtml(doValue)} <span class="text-base" style="color:var(--muted)">mg/L</span></div>
+          <div class="mt-3">${statusBadge(status)}</div>
+        </div>
+        <div class="rsr-hero-card">
+          <div class="text-xs font-bold uppercase tracking-widest" style="color:var(--muted)">Column condition note</div>
+          <p class="text-sm mt-2 leading-relaxed">${escapeHtml(stratNote)}</p>
+          <div class="text-xs font-mono mt-3 tnum" style="color:var(--muted)">${escapeHtml(pond.fish_species || "Species unassigned")} · ${escapeHtml(pond.growth_stage || "stage unassigned")} · updated <span class="freshness">${escapeHtml(formatFreshness(pondFreshness(pond)))}</span> (${escapeHtml(lastSeen)})</div>
+        </div>
+      </div>`;
 }
 
 function renderParameterCards() {
@@ -2131,48 +2360,151 @@ function renderParameterCards() {
   if (!grid) return;
   const pond = selectedPond();
   if (!pond) {
-    grid.innerHTML = `<p class="text-sm opacity-75 col-span-full">No pond selected.</p>`;
+    grid.innerHTML = `<div class="col-span-full">${emptyStateHtml("≈", "No pond selected", "Select a pond above to inspect its water-quality readings and configured limits.")}</div>`;
     return;
   }
   const latest = latestFor(pond);
   const readings = latest?.parameters || [];
   if (!readings.length) {
-    grid.innerHTML = `<p class="text-sm opacity-75 col-span-full">No parameter readings yet for ${escapeHtml(pond.name)}. Add a test-kit reading or pair a sensor.</p>`;
+    grid.innerHTML = `<div class="col-span-full">${emptyStateHtml("⊘", `No readings received from ${pond.name} yet`, "Check that the sensor is powered on and connected. Pond health cannot be confirmed until valid data arrives.", `<button type="button" onclick="showSection('manual-entry')" class="cta-primary btn-sm">Log Manual Test</button><button type="button" onclick="showSection('ponds-manage')" class="btn-secondary btn-sm">Check Sensors</button>`)}</div>`;
     return;
   }
   grid.innerHTML = readings.map((param) => {
+    const rawName = param.label || param.parameter_name;
+    const displayName = formatParameterLabel(rawName);
     const meta = getFreshnessMeta(param.timestamp, {
       sourceType: freshnessSourceType(param.reading_source || param.input_method)
     });
-    const sanity = evaluateSanity(param.parameter_name || param.label, param.value);
+    const sanity = evaluateSanity(rawName, param.value);
     const flagged = sanity.level !== "ok";
-    return `
-    <article class="panel-card p-5 rounded-2xl border">
-      <div class="flex items-center justify-between gap-2">
-        <div class="text-xs font-bold uppercase tracking-wider opacity-75">${escapeHtml(param.label || param.parameter_name)}</div>
-        ${flagged
-          ? sanityBadge(sanity)
-          : `<span class="rsr-badge ${paramStatusClass(param.status)} px-2 py-0.5 rounded-full text-[10px] font-extrabold">${escapeHtml(param.status || "No data")}</span>`}
-      </div>
-      <div class="pond-metric text-3xl font-mono font-bold mt-2${meta.isFresh && !flagged ? "" : " reading--stale"}">${param.value === null || param.value === undefined ? "—" : escapeHtml(param.value)}<span class="text-sm"> ${escapeHtml(param.unit || "")}</span></div>
-      <div class="triage-card-meta mt-2">Safe ${escapeHtml(param.safe_range || "not configured")}</div>
-      <div class="flex items-center justify-between gap-2 mt-2">
-        ${freshnessBadge(meta)}
-        <span class="freshness tnum">${escapeHtml(formatTimestamp(param.timestamp))}</span>
-      </div>
-      ${sanityNote(sanity, "mt-2")}
-      ${meta.isFresh ? "" : `<p class="freshness-note freshness-note--${meta.state.toLowerCase()} mt-2">${meta.state === "STALE" ? "Stale reading — re-test or check the sensor." : "DATA UNAVAILABLE — no current reading."}</p>`}
-    </article>
-  `;
-  }).join("");
+    const cardState = flagged || !meta.isFresh
+      ? "stale"
+      : String(param.status || "").toUpperCase() === "DANGER"
+        ? "danger"
+        : String(param.status || "").toUpperCase() === "WARNING"
+          ? "warning"
+          : String(param.status || "").toUpperCase() === "SAFE"
+            ? "safe"
+            : "stale";
+    const badgeHtml = flagged
+      ? sanityBadge(sanity)
+      : !meta.isFresh && param.value !== null && param.value !== undefined
+        ? statusBadge(meta.state === "STALE" ? "STALE" : "NO_DATA")
+        : statusBadge(param.status || "NO_DATA");
+    const histKey = `${pond.id}|${rawName}|${timeframe}`;
+    const cachedSeries = historyCache.get(histKey);
+    const sparkline = isDemoMode && pond.demo && (!cachedSeries || !cachedSeries.length)
+      ? buildSparklineSvg(demoHistorySeries(pond, rawName), param.status)
+      : buildSparklineSvg(cachedSeries, param.status);
 
+    return `
+    <article class="param-card param-card--${cardState}">
+      <div class="flex items-start justify-between gap-2">
+        <div class="text-xs font-extrabold uppercase tracking-wider" style="color:var(--muted)">${escapeHtml(displayName)}</div>
+        ${badgeHtml}
+      </div>
+      <div class="param-value-row">
+        <div class="pond-metric text-3xl font-mono font-bold${meta.isFresh && !flagged ? "" : " reading--stale"}">${param.value === null || param.value === undefined ? "—" : escapeHtml(param.value)}<span class="param-unit">${escapeHtml(param.unit || "")}</span></div>
+        ${trendIndicator(param.trend)}
+      </div>
+      ${sparkline}
+      <div class="triage-card-meta">Configured range: <strong>${escapeHtml(param.safe_range || "not configured")}</strong></div>
+      <div class="flex flex-wrap items-center justify-between gap-2 mt-1">
+        ${freshnessBadge(meta)}
+        <span class="freshness tnum">${escapeHtml(param.timestamp ? formatTimestamp(param.timestamp) : "No timestamp")}</span>
+      </div>
+      ${sanityNote(sanity)}
+      ${meta.isFresh ? "" : `<p class="freshness-note freshness-note--${meta.state.toLowerCase()}">${meta.state === "STALE" ? "Last known reading — current condition cannot be confirmed." : "No recent reading available — check sensor or log manual test."}</p>`}
+    </article>`;
+  }).join("");
+}
+
+function populateSpeciesFilter() {
+  const select = document.getElementById("pond-species-filter");
+  if (!select) return;
+  const current = select.value || "all";
+  const species = [...new Set(ponds.map((p) => String(p.fish_species || "").trim()).filter(Boolean))].sort();
+  select.innerHTML = `<option value="all">All Species</option>`
+    + species.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join("");
+  select.value = species.includes(current) ? current : "all";
+}
+
+function filterPondsByKpi(status) {
+  const select = document.getElementById("pond-status-filter");
+  if (select) select.value = status || "all";
+  renderPonds();
+  document.getElementById("pond-health-table-body")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+function clearPondFilters() {
+  const search = document.getElementById("pond-health-search");
+  const status = document.getElementById("pond-status-filter");
+  const species = document.getElementById("pond-species-filter");
+  const sort = document.getElementById("pond-sort-select");
+  if (search) search.value = "";
+  if (status) status.value = "all";
+  if (species) species.value = "all";
+  if (sort) sort.value = "severity";
+  renderPonds();
+}
+
+function filterAndSortPonds(list, { query = "", status = "all", species = "all", sort = "severity" } = {}) {
+  const q = String(query).trim().toLowerCase();
+  const filtered = list.filter((pond) => {
+    const pStatus = pondStatus(pond);
+    if (status !== "all" && pStatus !== status) return false;
+    if (species !== "all" && String(pond.fish_species || "").trim() !== species) return false;
+    if (!q) return true;
+    return [
+      pond.pond_id_code, pond.name, pond.fish_species, pond.health_status, pStatus, displayStatusLabel(pStatus)
+    ].some((value) => String(value || "").toLowerCase().includes(q));
+  });
+  const rank = { ENDANGERED: 0, ALERT: 1, STALE: 2, SAFE: 3 };
+  return [...filtered].sort((a, b) => {
+    if (sort === "name") return String(a.name || "").localeCompare(String(b.name || ""));
+    if (sort === "freshness") {
+      const ta = Date.parse(pondFreshness(a) || "") || 0;
+      const tb = Date.parse(pondFreshness(b) || "") || 0;
+      return ta - tb;
+    }
+    return (rank[pondStatus(a)] ?? 9) - (rank[pondStatus(b)] ?? 9);
+  });
+}
+
+function formatKeyReadingsCell(pond) {
+  const latest = latestFor(pond);
+  const params = latest?.parameters || [];
+  if (!params.length && isDemoMode && pond?.demo?.readings) {
+    return Object.entries(pond.demo.readings).slice(0, 3).map(([k, v]) => `${k === "Dissolved oxygen" ? "DO" : k}: ${v}`).join(" · ");
+  }
+  const picks = [
+    ["DO", (p) => /dissolved oxygen/i.test(p.parameter_name || "")],
+    ["pH", (p) => /^ph$/i.test(p.parameter_name || "")],
+    ["Temp", (p) => /temperature/i.test(p.parameter_name || "")],
+    ["NH₃", (p) => /ammonia,\s*total/i.test(p.parameter_name || "")]
+  ];
+  const parts = picks.map(([short, match]) => {
+    const found = params.find(match);
+    if (!found || found.value === null || found.value === undefined) return null;
+    const unit = found.unit && short !== "pH" ? ` ${found.unit}` : "";
+    return `${short} ${found.value}${unit}`;
+  }).filter(Boolean);
+  return parts.length ? parts.join(" · ") : "No readings yet";
 }
 
 function renderPonds() {
-  const query = (document.getElementById("pond-health-search")?.value || "").trim().toLowerCase();
-  const filtered = ponds.filter((pond) => !query || [
-    pond.pond_id_code, pond.name, pond.fish_species, pond.health_status, pondStatus(pond)
-  ].some((value) => String(value || "").toLowerCase().includes(query)));
+  populateSpeciesFilter();
+  const query = (document.getElementById("pond-health-search")?.value || "").trim();
+  const statusFilter = document.getElementById("pond-status-filter")?.value || "all";
+  const speciesFilter = document.getElementById("pond-species-filter")?.value || "all";
+  const sortBy = document.getElementById("pond-sort-select")?.value || "severity";
+  const filtered = filterAndSortPonds(ponds, { query, status: statusFilter, species: speciesFilter, sort: sortBy });
+  const hasFilters = Boolean(query) || statusFilter !== "all" || speciesFilter !== "all" || sortBy !== "severity";
+  setHidden("clear-pond-filters-btn", !hasFilters);
+
+  setText("pond-filter-summary", ponds.length
+    ? `Showing ${filtered.length} of ${ponds.length} pond${ponds.length === 1 ? "" : "s"} · Sorted by ${sortBy === "name" ? "name (A–Z)" : sortBy === "freshness" ? "oldest data first" : "urgency (Critical → Warning → Stale → Safe)"}`
+    : "No ponds registered yet.");
 
   const tbody = document.getElementById("pond-health-table-body");
   if (tbody) {
@@ -2181,51 +2513,89 @@ function renderPonds() {
         const status = pondStatus(pond);
         const meta = pondFreshnessMeta(pond);
         const note = freshnessNote(meta);
+        const rowCls = [
+          String(pond.id) === String(selectedPondId) ? "is-selected-row" : "",
+          status === "ENDANGERED" ? "is-critical-row" : ""
+        ].filter(Boolean).join(" ");
         return `
-          <tr class="${String(pond.id) === String(selectedPondId) ? "bg-white/5" : ""}">
-            <td class="py-3 px-6 font-mono">${escapeHtml(pond.pond_id_code || pond.id)}</td>
-            <td class="py-3 px-6 font-semibold">${escapeHtml(pond.name)}</td>
-            <td class="py-3 px-6">${escapeHtml(pond.fish_species || "Unassigned")}</td>
-            <td class="py-3 px-6 triage-card-meta">${escapeHtml(stockSummary(pond))}</td>
-            <td class="py-3 px-6">
+          <tr class="${rowCls}">
+            <td data-label="Pond" class="py-3 px-4">
+              <div class="font-bold">${escapeHtml(pond.name)}</div>
+              <div class="triage-card-meta">${escapeHtml(pond.pond_id_code || pond.id)}</div>
+            </td>
+            <td data-label="Species" class="py-3 px-4">${escapeHtml(pond.fish_species || "Unassigned")}</td>
+            <td data-label="Key Readings" class="py-3 px-4 triage-card-meta${meta.isFresh ? "" : " reading--stale"}">${escapeHtml(formatKeyReadingsCell(pond))}</td>
+            <td data-label="Data Freshness" class="py-3 px-4">
               ${freshnessBadge(meta)}
               <div class="freshness tnum mt-1">${escapeHtml(formatTimestamp(pondFreshness(pond)))}</div>
             </td>
-            <td class="py-3 px-6">
+            <td data-label="Status" class="py-3 px-4">
               ${statusBadge(status)}
               ${note ? `<div class="mt-1">${note}</div>` : ""}
             </td>
-            <td class="py-3 px-6 text-right">
-              <button type="button" onclick="handlePondSelectorChange('${safeId(pond.id)}'); showSection('monitoring');" class="px-3 py-1 rounded-full border text-xs font-bold">Inspect</button>
+            <td data-label="Action" class="py-3 px-4 text-right">
+              <button type="button" onclick="handlePondSelectorChange('${safeId(pond.id)}'); showSection('monitoring');" class="btn-secondary btn-sm">Inspect</button>
             </td>
           </tr>`;
       }).join("")
-      : `<tr><td colspan="7" class="py-6 text-center opacity-75">${ponds.length ? "No ponds match this search." : "No ponds registered yet."}</td></tr>`;
+      : `<tr><td colspan="6" class="table-empty-cell py-6 px-4">${emptyStateHtml(
+          ponds.length ? "⌕" : "≈",
+          ponds.length ? "No ponds match your filters" : "No ponds registered yet",
+          ponds.length ? "Try clearing the search text or status/species filters to see all registered ponds." : "Create your first pond to monitor water quality and alerts.",
+          ponds.length ? `<button type="button" onclick="clearPondFilters()" class="btn-secondary btn-sm">Clear Filters</button>` : `<button type="button" onclick="showSection('ponds-manage')" class="cta-primary btn-sm">Create Pond</button>`
+        )}</td></tr>`;
   }
 
   const setup = document.getElementById("farm-setup-ponds");
   if (setup) {
     setup.innerHTML = ponds.map((pond) => `
-      <article class="p-4 rounded-xl border flex items-center justify-between" style="background:var(--rsr-track);border-color:var(--rsr-border)">
+      <article class="p-4 rounded-xl border flex flex-wrap items-center justify-between gap-2" style="background:var(--rsr-track);border-color:var(--rsr-border)">
         <div>
           <div class="font-bold">${escapeHtml(pond.name)}</div>
           <div class="triage-card-meta">${escapeHtml(pond.growth_stage || "stage unassigned")} · ${escapeHtml(stockSummary(pond))}</div>
         </div>
-        ${statusBadge(pondStatus(pond))}
-        ${freshnessNote(pondFreshnessMeta(pond))}
+        <div class="flex flex-wrap items-center gap-2">
+          ${statusBadge(pondStatus(pond))}
+          ${freshnessNote(pondFreshnessMeta(pond))}
+        </div>
       </article>
-    `).join("") || `<p class="text-sm opacity-75">No stocking data yet.</p>`;
+    `).join("") || emptyStateHtml("≈", "No stocking records yet", "Assign a species and stocking details in Ponds & Sensors.");
   }
 
   const count = (status) => ponds.filter((pond) => pondStatus(pond) === status).length;
-  setText("kpi-total", String(ponds.length));
-  setText("kpi-safe", String(count("SAFE")));
-  setText("kpi-alert", String(count("ALERT")));
-  setText("kpi-endangered", String(count("ENDANGERED")));
-  setText("kpi-unavailable", String(count("STALE")));
+  const criticalCount = count("ENDANGERED");
+  const warningCount = count("ALERT");
+  const staleCount = count("STALE");
+  const safeCount = count("SAFE");
+  const offlineSensors = devices.filter((device) => {
+    const hb = getFreshnessMeta(device.last_seen_at, { sourceType: "heartbeat" });
+    return String(device.pairing_status || "").toLowerCase() === "paired" && hb.state !== "LIVE";
+  }).length;
 
-  /* Heartbeat is a device fact, not a pond status: the newest last_seen_at in
-     the device list, shown as an age plus a tabular absolute stamp. */
+  setText("kpi-total", String(ponds.length));
+  setText("kpi-safe", String(safeCount));
+  setText("kpi-alert", String(warningCount));
+  setText("kpi-endangered", String(criticalCount));
+  setText("kpi-unavailable", String(staleCount));
+  setText("kpi-offline-sensors", String(offlineSensors));
+
+  /* Highlight active KPI filter card & urgent counts */
+  const kpiMap = [
+    ["kpi-btn-critical", "ENDANGERED", criticalCount],
+    ["kpi-btn-warning", "ALERT", warningCount],
+    ["kpi-btn-stale", "STALE", staleCount],
+    ["kpi-btn-safe", "SAFE", safeCount],
+    ["kpi-btn-total", "all", ponds.length]
+  ];
+  kpiMap.forEach(([id, key, val]) => {
+    const btn = document.getElementById(id);
+    if (!btn) return;
+    const active = statusFilter === key;
+    btn.classList.toggle("is-active", active);
+    btn.classList.toggle("has-items", val > 0 && (key === "ENDANGERED" || key === "ALERT"));
+    btn.setAttribute("aria-pressed", String(active));
+  });
+
   const newestHeartbeat = devices
     .map((device) => device.last_seen_at)
     .filter(Boolean)
@@ -2233,16 +2603,21 @@ function renderPonds() {
     .pop() || null;
   const heartbeatMeta = getFreshnessMeta(newestHeartbeat, { sourceType: "heartbeat" });
   setText("kpi-last-seen", heartbeatMeta.state === "NO_DATA" ? "—" : formatFreshness(newestHeartbeat));
-  setText("kpi-last-seen-stamp", heartbeatMeta.state === "NO_DATA" ? "no device heartbeat yet" : formatTimestamp(newestHeartbeat));
+  setText("kpi-last-seen-stamp", heartbeatMeta.state === "NO_DATA" ? "no sensor connection yet" : formatTimestamp(newestHeartbeat));
   const heartbeatEl = document.getElementById("kpi-last-seen");
   if (heartbeatEl) heartbeatEl.className = `tnum kpi-freshness--${heartbeatMeta.state.toLowerCase()}`;
+  updateLastSyncLabel();
 }
 
 function renderDevices() {
   const container = document.getElementById("devices-list");
   if (!container) return;
   if (!devices.length) {
-    container.innerHTML = `<p class="text-sm opacity-75">No devices yet. Provision one to start collecting sensor readings.</p>`;
+    container.innerHTML = emptyStateHtml(
+      "⊘",
+      "No sensors connected yet",
+      "Use Guided Setup above to generate one-time keys and pair a sensor to a pond."
+    );
     return;
   }
   container.innerHTML = devices.map((device) => {
@@ -2252,8 +2627,6 @@ function renderDevices() {
     const pairingLabel = paired
       ? (pondLabel ? `Paired to ${pondLabel}` : "Paired (pond unassigned)")
       : "Unpaired";
-    /* Pairing and connection are two axes: a device can be paired to a pond and
-       still be dark, so the heartbeat chip carries the connection freshness. */
     const heartbeat = getFreshnessMeta(device.last_seen_at, { sourceType: "heartbeat" });
     const calibration = calibrationRecordFor(device.pond_id);
     const calibrationChips = calibration
@@ -2261,20 +2634,20 @@ function renderDevices() {
       : "";
     const actions = [];
     if (device.can_issue_pairing_code) {
-      actions.push(`<button type="button" onclick="issuePairingCode('${deviceId}')" class="px-3 py-1 rounded-full border text-xs font-bold">New pairing code</button>`);
+      actions.push(`<button type="button" onclick="issuePairingCode('${deviceId}')" class="btn-secondary btn-sm">New pairing code</button>`);
     }
     if (device.can_unpair_device) {
-      actions.push(`<button type="button" onclick="unpairDevice('${deviceId}')" class="px-3 py-1 rounded-full border text-xs font-bold">Unpair</button>`);
+      actions.push(`<button type="button" onclick="unpairDevice('${deviceId}')" class="btn-secondary btn-danger-outline btn-sm">Unpair</button>`);
     }
     return `
       <article class="p-4 rounded-xl border space-y-2" style="background:var(--rsr-track);border-color:var(--rsr-border)">
-        <div class="flex items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <span class="font-mono font-bold">${escapeHtml(device.device_id || "Unknown device")}</span>
           ${freshnessBadge(heartbeat)}
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <span class="pairing-chip ${paired ? "pairing-chip--paired" : "pairing-chip--unpaired"}">${escapeHtml(pairingLabel)}</span>
-          <span class="triage-card-meta">Heartbeat <span class="tnum">${escapeHtml(heartbeat.state === "NO_DATA" ? "never" : formatFreshness(device.last_seen_at))}</span> · last seen <span class="tnum">${escapeHtml(formatTimestamp(device.last_seen_at))}</span></span>
+          <span class="triage-card-meta">Last sensor connection: <span class="tnum">${escapeHtml(heartbeat.state === "NO_DATA" ? "never" : formatFreshness(device.last_seen_at))}</span> · <span class="tnum">${escapeHtml(formatTimestamp(device.last_seen_at))}</span></span>
         </div>
         ${calibrationChips ? `<div class="flex flex-wrap items-center gap-2"><span class="calibration-label">${calibration?.persisted ? "Calibration · saved to server" : "Calibration · local, unverified"}</span>${calibrationChips}</div>` : ""}
         ${actions.length ? `<div class="flex flex-wrap gap-2">${actions.join("")}</div>` : ""}
@@ -2315,6 +2688,7 @@ function normalizeNotification(item) {
     snoozedBy: lifecycle.snoozed_by || null,
     /* Security events are an immutable ingest log, so they carry no workflow. */
     canAct: isOpen && alertKind !== "security",
+    pondId: item?.pond_id ?? null,
     pondName: findPond(item?.pond_id)?.name || null,
     parameter: item?.affected_parameter || item?.title || "Pond alert",
     actual: item?.actual_reading || null,
@@ -2446,29 +2820,30 @@ function renderAlertLifecycle(alert) {
 }
 
 function renderNotificationCard(alert) {
-  const kindLabel = alert.kind === "security" ? "Security" : alert.kind === "sensor" ? "Sensor" : "Pond health";
+  const kindLabel = alert.kind === "security" ? "Security" : alert.kind === "sensor" ? "Sensor issue" : "Pond health";
   const statusLabel = lifecycleLabel(alert.isOpen ? alert.lifecycleState : "resolved");
   const sanityFlagged = alert.sanity.level !== "ok";
+  const sevBadge = sanityFlagged
+    ? `${sanityBadge(alert.sanity)}<span class="rsr-badge ${severityStateClass(alert.severity)}" style="opacity:.75">${escapeHtml(displaySeverityLabel(alert.severity))} (unconfirmed)</span>`
+    : `<span class="rsr-badge ${severityStateClass(alert.severity)}"><span aria-hidden="true">${HIGH_SEVERITIES.has(alert.severity) ? "✕" : alert.severity === "INFO" ? "ℹ" : "⚠"}</span> ${escapeHtml(displaySeverityLabel(alert.severity))}</span>`;
   return `
     <article class="notification-card" data-severity="${escapeHtml(sanityFlagged ? "SANITY" : alert.severity)}" data-kind="${alert.kind}">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex flex-wrap items-center gap-2">
-          ${sanityFlagged
-            ? `${sanityBadge(alert.sanity)}<span class="rsr-badge ${severityStateClass(alert.severity)} px-2.5 py-1 rounded-full text-[10px] font-extrabold opacity-60">${escapeHtml(alert.severity)} unconfirmed</span>`
-            : `<span class="rsr-badge ${severityStateClass(alert.severity)} px-2.5 py-1 rounded-full text-[10px] font-extrabold">${escapeHtml(alert.severity)}</span>`}
+          ${sevBadge}
           <span class="triage-card-meta uppercase">${escapeHtml(kindLabel)} · ${escapeHtml(statusLabel)}</span>
         </div>
-        <span class="freshness">${escapeHtml(formatFreshness(alert.timestamp))}</span>
+        <span class="freshness tnum">${escapeHtml(formatFreshness(alert.timestamp))}${alert.timestamp ? ` · ${escapeHtml(formatTimestamp(alert.timestamp))}` : ""}</span>
       </div>
-      <p class="font-bold text-sm mt-2">${escapeHtml(alert.parameter)}</p>
+      <p class="font-bold text-sm mt-2">${escapeHtml(formatParameterLabel(alert.parameter))}</p>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 mt-1">
-        ${alert.actual ? `<p class="triage-card-meta">Actual: <strong>${escapeHtml(alert.actual)}</strong></p>` : ""}
-        ${alert.recommended ? `<p class="triage-card-meta">Recommended: <strong>${escapeHtml(alert.recommended)}</strong></p>` : ""}
+        ${alert.actual ? `<p class="triage-card-meta">Current reading: <strong>${escapeHtml(alert.actual)}</strong></p>` : ""}
+        ${alert.recommended ? `<p class="triage-card-meta">Configured limit: <strong>${escapeHtml(alert.recommended)}</strong></p>` : ""}
         ${alert.source ? `<p class="triage-card-meta">Source: <strong>${escapeHtml(alert.source)}</strong></p>` : ""}
         ${alert.pondName ? `<p class="triage-card-meta">Pond: <strong>${escapeHtml(alert.pondName)}</strong></p>` : ""}
       </div>
-      ${alert.problem ? `<p class="text-xs opacity-85 mt-2">${escapeHtml(alert.problem)}</p>` : ""}
-      ${alert.action ? `<p class="text-xs mt-1"><span class="opacity-75">Suggested action:</span> ${escapeHtml(alert.action)}</p>` : ""}
+      ${alert.problem ? `<p class="text-sm mt-2" style="color:var(--ink-secondary)">${escapeHtml(alert.problem)}</p>` : ""}
+      ${alert.action ? `<p class="text-sm mt-1"><strong>Recommended action:</strong> ${escapeHtml(alert.action)}</p>` : ""}
       ${renderAlertLifecycle(alert)}
     </article>`;
 }
@@ -2500,13 +2875,22 @@ function renderNotifications() {
   const list = document.getElementById("notifications-list");
   if (!list) return;
   if (!alerts.length) {
-    list.innerHTML = `<p class="text-sm opacity-75">No pond alerts right now. New readings, sensor checks, and security events land here.</p>`;
+    list.innerHTML = emptyStateHtml(
+      "✓",
+      "No pond alerts right now",
+      "All water-quality warnings, sensor health issues, and security events will appear here automatically."
+    );
     return;
   }
   const visible = alerts.filter(notificationMatchesFilter);
   list.innerHTML = visible.length
     ? visible.map(renderNotificationCard).join("")
-    : `<p class="text-sm opacity-75">No alerts match this filter.</p>`;
+    : emptyStateHtml(
+        "⌕",
+        "No alerts match this filter",
+        "Switch back to All to view acknowledged, snoozed, or resolved alerts.",
+        `<button type="button" onclick="setNotificationFilter('all')" class="btn-secondary btn-sm">Show All Alerts</button>`
+      );
 }
 
 /* --------------------------- alert lifecycle --------------------------- */
@@ -2613,7 +2997,7 @@ function renderReferences() {
       const unit = limit.parameter?.unit ? ` ${limit.parameter.unit}` : "";
       rows.push({
         species,
-        param: limit.parameter?.label || limit.parameter_id,
+        param: formatParameterLabel(limit.parameter?.label || limit.parameter_id),
         safe: (limit.safe_min !== null || limit.safe_max !== null)
           ? `${limit.safe_min ?? "—"}–${limit.safe_max ?? "—"}${unit}`
           : "Reference / trend"
@@ -2623,9 +3007,9 @@ function renderReferences() {
   const source = rows.length ? rows : fallbackReferenceRows;
   tbody.innerHTML = source.map((row) => `
     <tr>
-      <td class="py-3 px-4 font-semibold">${escapeHtml(row.species)}</td>
-      <td class="py-3 px-4">${escapeHtml(row.param)}</td>
-      <td class="py-3 px-4 font-mono">${escapeHtml(row.safe)}</td>
+      <td data-label="Species" class="py-3 px-4 font-semibold">${escapeHtml(row.species)}</td>
+      <td data-label="Parameter" class="py-3 px-4">${escapeHtml(row.param)}</td>
+      <td data-label="Safe Range" class="py-3 px-4 font-mono">${escapeHtml(row.safe)}</td>
     </tr>
   `).join("");
 }
@@ -2635,7 +3019,7 @@ function renderStaff(staff) {
   if (!list) return;
   if (isDemoMode) {
     list.innerHTML = staff.map((person) => `
-      <article class="p-4 rounded-xl border flex items-center justify-between" style="background:var(--rsr-track);border-color:var(--rsr-border)">
+      <article class="p-4 rounded-xl border flex flex-wrap items-center justify-between gap-2" style="background:var(--rsr-track);border-color:var(--rsr-border)">
         <div>
           <div class="font-bold">${escapeHtml(person.full_name || person.username)}</div>
           <div class="triage-card-meta">@${escapeHtml(person.username)}</div>
@@ -2646,12 +3030,12 @@ function renderStaff(staff) {
     return;
   }
   if (!isAdmin()) {
-    list.innerHTML = `<p class="text-sm opacity-75">Admin privileges are required to view staff accounts.</p>`;
+    list.innerHTML = emptyStateHtml("⊘", "Admin access required", "Only farm administrators can view or create staff accounts.");
     return;
   }
   list.innerHTML = staff.length
     ? staff.map((person) => `
-        <article class="p-4 rounded-xl border flex items-center justify-between" style="background:var(--rsr-track);border-color:var(--rsr-border)">
+        <article class="p-4 rounded-xl border flex flex-wrap items-center justify-between gap-2" style="background:var(--rsr-track);border-color:var(--rsr-border)">
           <div>
             <div class="font-bold">${escapeHtml(person.full_name || person.username)}</div>
             <div class="triage-card-meta">@${escapeHtml(person.username)}</div>
@@ -2659,7 +3043,7 @@ function renderStaff(staff) {
           <span class="role-badge px-2.5 py-1 rounded-full text-xs uppercase">${escapeHtml(person.role)}</span>
         </article>
       `).join("")
-    : `<p class="text-sm opacity-75">No managers or farmers assigned yet.</p>`;
+    : emptyStateHtml("≈", "No staff accounts yet", "Create a farmer or manager account above and assign them to specific ponds.");
 }
 
 function renderStaffOptions() {
@@ -2721,21 +3105,21 @@ function renderHistoricalRecords(records) {
   const body = document.getElementById("historical-records-body");
   if (!body) return;
   if (!records.length) {
-    body.innerHTML = `<tr><td colspan="4" class="py-6 text-center opacity-75">No status transitions recorded for this pond yet.</td></tr>`;
+    body.innerHTML = `<tr><td colspan="4" class="table-empty-cell py-6 px-4">${emptyStateHtml("◷", "No pond health history yet", "Status changes are recorded automatically whenever a pond moves between Safe, Warning, Critical, or No Data.")}</td></tr>`;
     return;
   }
   body.innerHTML = records.map((record) => `
     <tr>
-      <td class="py-3 px-6 freshness">${escapeHtml(formatFreshness(record.detected_at))}</td>
-      <td class="py-3 px-6">
+      <td data-label="Detected" class="py-3 px-5 freshness tnum">${escapeHtml(formatFreshness(record.detected_at))} · ${escapeHtml(formatTimestamp(record.detected_at))}</td>
+      <td data-label="Status Change" class="py-3 px-5">
         <span class="flex flex-wrap items-center gap-1.5">
           ${statusBadge(record.previous_status || "UNKNOWN")}
           <span aria-hidden="true">→</span>
           ${statusBadge(record.new_status || "UNKNOWN")}
         </span>
       </td>
-      <td class="py-3 px-6 triage-card-meta">${escapeHtml(record.abnormal_parameters || "None recorded")}</td>
-      <td class="py-3 px-6 triage-card-meta">${escapeHtml(record.corrective_action_taken || "—")}</td>
+      <td data-label="Affected Parameters" class="py-3 px-5 triage-card-meta">${escapeHtml(record.abnormal_parameters || "None recorded")}</td>
+      <td data-label="Action" class="py-3 px-5 triage-card-meta">${escapeHtml(record.corrective_action_taken || record.proposed_solutions || "—")}</td>
     </tr>
   `).join("");
 }
@@ -2808,15 +3192,16 @@ const safeBandPlugin = {
     if (!bands || pluginOptions?.visible === false || !area || !chart.scales?.y) return;
     const paint = (range, color) => {
       if (!range || range[0] === null || range[1] === null) return;
-      const top = chart.scales.y.getPixelForValue(range[1]);
-      const bottom = chart.scales.y.getPixelForValue(range[0]);
+      const top = Math.max(area.top, chart.scales.y.getPixelForValue(range[1]));
+      const bottom = Math.min(area.bottom, chart.scales.y.getPixelForValue(range[0]));
+      if (bottom <= top) return;
       chart.ctx.save();
       chart.ctx.fillStyle = color;
       chart.ctx.fillRect(area.left, top, area.right - area.left, bottom - top);
       chart.ctx.restore();
     };
-    paint(bands.warn, "rgba(255, 177, 59, 0.12)");
-    paint(bands.safe, "rgba(200, 255, 46, 0.14)");
+    paint(bands.warn, "rgba(217, 119, 6, 0.14)");
+    paint(bands.safe, "rgba(14, 116, 72, 0.16)");
   }
 };
 
@@ -2954,30 +3339,87 @@ function demoHistorySeries(pond, parameter) {
 
 async function loadHistory(pond, parameter) {
   const key = `${pond.id}|${parameter}|${timeframe}`;
-  if (historyCache.has(key)) return historyCache.get(key);
+  if (historyCache.has(key)) {
+    lastHistoryError = false;
+    return historyCache.get(key);
+  }
   let series = [];
+  lastHistoryError = false;
   if (isDemoMode && pond.demo) {
     series = demoHistorySeries(pond, parameter);
   } else {
-    const { res, data } = await apiFetch(API.pondHistory(pond.id, parameter, timeframe));
-    if (res.ok) {
-      const rows = await res.json();
-      series = (Array.isArray(rows) ? rows : [])
-        .filter((row) => row.value !== null && row.value !== undefined)
-        .map((row) => ({ value: Number(row.value), timestamp: row.timestamp }));
+    try {
+      const { res, data } = await apiFetch(API.pondHistory(pond.id, parameter, timeframe));
+      if (!res.ok) {
+        lastHistoryError = true;
+        return [];
+      }
+      // apiFetch() already parsed the JSON body into `data`; never call res.json() twice.
+      const rows = Array.isArray(data) ? data : (Array.isArray(data?.readings) ? data.readings : []);
+      series = rows
+        .filter((row) => row && row.value !== null && row.value !== undefined && Number.isFinite(Number(row.value)))
+        .map((row) => ({ value: Number(row.value), timestamp: row.timestamp }))
+        .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+    } catch {
+      lastHistoryError = true;
+      return [];
     }
   }
   historyCache.set(key, series);
   return series;
 }
 
-function chartScaleOptions(titleText) {
+function computeTrendStats(series) {
+  const values = (Array.isArray(series) ? series : [])
+    .map((point) => Number(point?.value))
+    .filter((value) => Number.isFinite(value));
+  if (!values.length) return null;
+  const current = values[values.length - 1];
+  if (values.length < 2) {
+    return { count: values.length, current, min: null, max: null, avg: null };
+  }
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const avg = values.reduce((sum, v) => sum + v, 0) / values.length;
+  return { count: values.length, current, min, max, avg };
+}
+
+function renderChartStats(series, unit) {
+  const stats = computeTrendStats(series);
+  const grid = document.getElementById("chart-stats-grid");
+  if (!stats || !grid) {
+    setHidden("chart-stats-grid", true);
+    return;
+  }
+  const fmt = (val) => (val === null || val === undefined ? "—" : `${Number(val.toFixed(2))}${unit ? ` ${unit}` : ""}`);
+  setText("stat-current", fmt(stats.current));
+  setText("stat-min", stats.min === null ? "Need ≥2" : fmt(stats.min));
+  setText("stat-max", stats.max === null ? "Need ≥2" : fmt(stats.max));
+  setText("stat-avg", stats.avg === null ? "Need ≥2" : fmt(stats.avg));
+  setHidden("chart-stats-grid", false);
+}
+
+function unitForParameter(parameterName) {
+  const bounds = boundsForParameter(parameterName);
+  if (bounds?.unit) return bounds.unit;
+  if (/ammonia/i.test(String(parameterName || ""))) return "mg/L";
+  if (/dissolved oxygen/i.test(String(parameterName || ""))) return "mg/L";
+  if (/temperature/i.test(String(parameterName || ""))) return "°C";
+  if (/^ph$/i.test(String(parameterName || ""))) return "pH";
+  return "";
+}
+
+function chartScaleOptions(yTitleText, xTitleText = "") {
   return {
-    x: { ticks: { color: "#B9B2F0", maxTicksLimit: 6 }, grid: { color: "rgba(185, 178, 240, 0.14)" } },
+    x: {
+      title: { display: Boolean(xTitleText), text: xTitleText, color: "#334E5C", font: { weight: "bold" } },
+      ticks: { color: "#4A6372", maxTicksLimit: 6 },
+      grid: { color: "rgba(15, 31, 41, 0.08)" }
+    },
     y: {
-      title: { display: Boolean(titleText), text: titleText, color: "#B9B2F0" },
-      ticks: { color: "#B9B2F0" },
-      grid: { color: "rgba(185, 178, 240, 0.14)" }
+      title: { display: Boolean(yTitleText), text: yTitleText, color: "#334E5C", font: { weight: "bold" } },
+      ticks: { color: "#4A6372" },
+      grid: { color: "rgba(15, 31, 41, 0.08)" }
     }
   };
 }
@@ -2993,6 +3435,7 @@ async function loadParameterChart() {
   const parameter = document.getElementById("chart-param-select")?.value || "Dissolved oxygen";
   const empty = document.getElementById("chart-empty");
   const legend = document.getElementById("chart-band-legend");
+  setHidden("chart-error", true);
 
   if (!pond) {
     if (wqChart) {
@@ -3000,8 +3443,9 @@ async function loadParameterChart() {
       wqChart = null;
     }
     if (legend) legend.textContent = "";
+    renderChartStats([], "");
     if (empty) {
-      empty.textContent = "Select a pond to plot its history.";
+      empty.textContent = "Select a pond to view its historical water-quality trend.";
       empty.classList.remove("hidden");
     }
     return;
@@ -3009,13 +3453,30 @@ async function loadParameterChart() {
 
   const series = await loadHistory(pond, parameter);
   const bands = await resolveBands(pond, parameter);
+  const unit = bands.unit || unitForParameter(parameter);
   renderBandLegend(bands);
+
+  if (lastHistoryError) {
+    setHidden("chart-error", false);
+    setText("chart-error-text", `Unable to load ${formatParameterLabel(parameter)} history for ${pond.name}.`);
+    renderChartStats([], unit);
+    if (wqChart) { wqChart.destroy(); wqChart = null; }
+    if (empty) empty.classList.add("hidden");
+    return;
+  }
+
+  renderChartStats(series, unit);
   if (empty) {
     empty.textContent = series.length
       ? ""
-      : `No ${parameter} readings in the last ${timeframe}. Add a test-kit reading to start the trend.`;
+      : `No ${formatParameterLabel(parameter)} readings in the last ${timeframe} for ${pond.name}. Try a wider timeframe (7d / 30d) or record a test-kit reading.`;
     empty.classList.toggle("hidden", series.length > 0);
   }
+
+  const stats = computeTrendStats(series);
+  setText("chart-a11y-summary", stats
+    ? `${pond.name} ${formatParameterLabel(parameter)} over ${timeframe}: ${stats.count} readings, latest ${stats.current} ${unit}${stats.min !== null ? `, minimum ${stats.min.toFixed(2)}, maximum ${stats.max.toFixed(2)}, average ${stats.avg.toFixed(2)} ${unit}` : ""}.`
+    : `No readings available for ${pond.name} ${formatParameterLabel(parameter)} over ${timeframe}.`);
 
   if (wqChart) wqChart.destroy();
   wqChart = new Chart(canvas, {
@@ -3025,23 +3486,34 @@ async function loadParameterChart() {
         month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"
       })),
       datasets: [{
-        label: `${pond.name} · ${parameter}`,
+        label: `${pond.name} · ${formatParameterLabel(parameter)}${unit ? ` (${unit})` : ""}`,
         data: series.map((point) => point.value),
-        borderColor: "#C8FF2E",
-        backgroundColor: "rgba(200, 255, 46, 0.16)",
-        pointRadius: series.length > 30 ? 0 : 3,
-        tension: 0.32,
+        borderColor: "#0B5D7A",
+        backgroundColor: "rgba(11, 93, 122, 0.12)",
+        pointBackgroundColor: "#0B5D7A",
+        pointRadius: series.length > 36 ? 0 : 3.5,
+        pointHoverRadius: 6,
+        borderWidth: 2.5,
+        spanGaps: false,
+        tension: 0.18,
         fill: true
       }]
     },
     options: {
       responsive: true,
       maintainAspectRatio: false,
+      interaction: { mode: "index", intersect: false },
       plugins: {
-        legend: { labels: { color: "#FFF8E7" } },
+        legend: { labels: { color: "#0F1F29", font: { weight: "bold" } } },
+        tooltip: {
+          backgroundColor: "#0F1F29",
+          titleColor: "#FFFFFF",
+          bodyColor: "#FFFFFF",
+          padding: 10
+        },
         safeBands: { bands, visible: showChartBands && bands.configured }
       },
-      scales: chartScaleOptions(bands.unit)
+      scales: chartScaleOptions(unit ? `${formatParameterLabel(parameter)} (${unit})` : formatParameterLabel(parameter), `Time (${timeframe})`)
     },
     plugins: [safeBandPlugin]
   });
@@ -3084,6 +3556,12 @@ async function loadCorrelationChart() {
   if (!canvas || typeof Chart === "undefined") return;
   const pond = selectedPond();
   const note = document.getElementById("correlation-note");
+  const paramX = document.getElementById("compare-param-x")?.value || "Temperature";
+  const paramY = document.getElementById("compare-param-y")?.value || "Dissolved oxygen";
+  const unitX = unitForParameter(paramX);
+  const unitY = unitForParameter(paramY);
+  const empty = document.getElementById("chart-empty");
+
   if (!pond) {
     if (correlationChart) {
       correlationChart.destroy();
@@ -3093,15 +3571,21 @@ async function loadCorrelationChart() {
     return;
   }
 
-  const [oxygenSeries, temperatureSeries] = await Promise.all([
-    loadHistory(pond, "Dissolved oxygen"),
-    loadHistory(pond, "Temperature")
+  const [seriesY, seriesX] = await Promise.all([
+    loadHistory(pond, paramY),
+    loadHistory(pond, paramX)
   ]);
-  const pairs = pairSeries(oxygenSeries, temperatureSeries);
+  const pairs = pairSeries(seriesY, seriesX);
   if (note) {
     note.textContent = pairs.length >= 3
-      ? `r = ${pearson(pairs).toFixed(2)} · ${pairs.length} paired readings`
-      : "Not enough paired readings yet";
+      ? `r = ${pearson(pairs).toFixed(2)} · ${pairs.length} paired readings (${timeframe})`
+      : `Not enough paired readings (${pairs.length}/3 minimum)`;
+  }
+  if (empty) {
+    empty.textContent = pairs.length
+      ? ""
+      : `No time-matched ${formatParameterLabel(paramY)} and ${formatParameterLabel(paramX)} readings within 10 minutes of each other during the last ${timeframe}.`;
+    empty.classList.toggle("hidden", pairs.length > 0);
   }
 
   if (correlationChart) correlationChart.destroy();
@@ -3109,17 +3593,30 @@ async function loadCorrelationChart() {
     type: "scatter",
     data: {
       datasets: [{
-        label: "DO vs temperature",
+        label: `${formatParameterLabel(paramY)} vs ${formatParameterLabel(paramX)}`,
         data: pairs.map((pair) => ({ x: pair.temperature, y: pair.oxygen })),
-        backgroundColor: "#C8FF2E",
-        pointRadius: 4
+        backgroundColor: "#0B5D7A",
+        borderColor: "#FFFFFF",
+        borderWidth: 1,
+        pointRadius: 5,
+        pointHoverRadius: 7
       }]
     },
     options: {
       responsive: true,
       maintainAspectRatio: false,
-      plugins: { legend: { labels: { color: "#FFF8E7" } } },
-      scales: chartScaleOptions("Dissolved oxygen (mg/L)")
+      plugins: {
+        legend: { labels: { color: "#0F1F29", font: { weight: "bold" } } },
+        tooltip: {
+          backgroundColor: "#0F1F29",
+          titleColor: "#FFFFFF",
+          bodyColor: "#FFFFFF"
+        }
+      },
+      scales: chartScaleOptions(
+        `${formatParameterLabel(paramY)}${unitY ? ` (${unitY})` : ""}`,
+        `${formatParameterLabel(paramX)}${unitX ? ` (${unitX})` : ""}`
+      )
     }
   });
 }
@@ -3141,7 +3638,9 @@ function setChartTab(tab) {
 function setTimeframe(range) {
   timeframe = range;
   document.querySelectorAll("[data-timeframe]").forEach((button) => {
-    button.classList.toggle("is-active", button.dataset.timeframe === range);
+    const active = button.dataset.timeframe === range;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-pressed", String(active));
   });
   historyCache.clear();
   loadParameterChart();
@@ -4138,12 +4637,27 @@ if (typeof module !== "undefined" && module.exports) {
     saveSnapshotCache,
     readSnapshotCache,
     clearSnapshotCache,
-    setSnapshotCacheInfo
+    setSnapshotCacheInfo,
+    displayStatusLabel,
+    computeTrendStats,
+    filterAndSortPonds,
+    loadHistory,
+    setOfflineState,
+    csvCell
   };
+}
+
+function renderLoadingSkeletons() {
+  if (ponds.length) return;
+  const triage = document.getElementById("triage-strip");
+  if (triage) {
+    triage.innerHTML = `<div class="skeleton-grid" aria-label="Loading ponds" role="status"><div class="skeleton-card"></div><div class="skeleton-card"></div><div class="skeleton-card"></div></div>`;
+  }
 }
 
 async function refreshAllData() {
   showDashboardError("");
+  renderLoadingSkeletons();
   const results = await Promise.allSettled([
     fetchPonds(),
     fetchDevices(),
@@ -4159,6 +4673,11 @@ async function refreshAllData() {
   } catch (error) {
     console.warn("Unable to refresh latest pond readings.", error);
     showDashboardError("The dashboard could not reach the API. Check that the backend is running, then refresh.");
+  }
+  const hadLiveSuccess = !isDemoMode && results.some((r) => r.status === "fulfilled") && !snapshotCacheInfo;
+  if (hadLiveSuccess && (typeof navigator === "undefined" || navigator.onLine !== false)) {
+    lastSyncAt = new Date().toISOString();
+    setOfflineState(false);
   }
   try {
     renderAll();
@@ -4195,6 +4714,14 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   });
   window.addEventListener("resize", syncSidebarForViewport);
+  window.addEventListener("offline", () => setOfflineState(true));
+  window.addEventListener("online", () => {
+    setOfflineState(false);
+    if (currentUser || isDemoMode) refreshAllData();
+  });
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    setOfflineState(true);
+  }
 
   loadCalibrationStore();
   // Snooze countdowns tick in place; no re-render, so open forms keep focus.

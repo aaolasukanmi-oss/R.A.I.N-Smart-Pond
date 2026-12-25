@@ -478,3 +478,133 @@ test("a cold start shows the wake banner instead of an alarming error", async ()
   assert.equal(banner.classList.contains("hidden"), false);
   assert.match(banner.textContent, /still waking/i);
 });
+
+test("displayStatusLabel maps internal statuses to clear operator labels", () => {
+  const { moduleExports } = createSandbox();
+  assert.equal(moduleExports.displayStatusLabel("ENDANGERED"), "CRITICAL");
+  assert.equal(moduleExports.displayStatusLabel("ALERT"), "WARNING");
+  assert.equal(moduleExports.displayStatusLabel("STALE"), "STALE DATA");
+  assert.equal(moduleExports.displayStatusLabel("DATA UNAVAILABLE"), "NO DATA");
+  assert.equal(moduleExports.displayStatusLabel("SAFE"), "SAFE");
+});
+
+test("computeTrendStats handles empty, single, and multi-point series honestly", () => {
+  const { moduleExports } = createSandbox();
+  assert.equal(moduleExports.computeTrendStats([]), null);
+
+  const single = moduleExports.computeTrendStats([{ value: 6.2 }]);
+  assert.equal(single.count, 1);
+  assert.equal(single.current, 6.2);
+  assert.equal(single.min, null);
+  assert.equal(single.max, null);
+  assert.equal(single.avg, null);
+
+  const multi = moduleExports.computeTrendStats([
+    { value: 5.0 },
+    { value: 7.0 },
+    { value: 6.0 }
+  ]);
+  assert.equal(multi.count, 3);
+  assert.equal(multi.current, 6.0);
+  assert.equal(multi.min, 5.0);
+  assert.equal(multi.max, 7.0);
+  assert.equal(multi.avg, 6.0);
+});
+
+test("loadHistory reads parsed data without calling res.json() twice", async () => {
+  let jsonCalls = 0;
+  const { context, moduleExports } = createSandbox({
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => {
+        jsonCalls += 1;
+        if (jsonCalls > 1) throw new TypeError("Body has already been read");
+        return [
+          { value: 6.8, timestamp: "2026-12-25T10:05:00Z" },
+          { value: 6.2, timestamp: "2026-12-25T10:00:00Z" },
+          { value: null, timestamp: "2026-12-25T10:02:00Z" }
+        ];
+      }
+    })
+  });
+  vm.runInContext("isDemoMode = false;", context);
+  const series = await moduleExports.loadHistory({ id: 42 }, "Dissolved oxygen");
+  assert.equal(jsonCalls, 1);
+  assert.equal(series.length, 2);
+  assert.equal(series[0].value, 6.2);
+  assert.equal(series[1].value, 6.8);
+});
+
+test("loadHistory sets error flag on failed request instead of silently caching empty", async () => {
+  const { context, moduleExports } = createSandbox({
+    fetchImpl: async () => ({ ok: false, status: 500, json: async () => ({}) })
+  });
+  vm.runInContext("isDemoMode = false;", context);
+  const series = await moduleExports.loadHistory({ id: 99 }, "pH");
+  assert.deepEqual(Array.from(series), []);
+  assert.equal(vm.runInContext("lastHistoryError", context), true);
+  assert.equal(vm.runInContext('historyCache.has("99|pH|24h")', context), false);
+});
+
+test("filterAndSortPonds orders by severity and filters by species, status, and search", () => {
+  const { context, moduleExports } = createSandbox();
+  vm.runInContext(`
+    isDemoMode = true;
+    ponds = [
+      { id: "1", pond_id_code: "P1", name: "Alpha", fish_species: "Catfish", health_status: "SAFE", demo: { minutes: 1, readings: { "Dissolved oxygen": 6.5 } } },
+      { id: "2", pond_id_code: "P2", name: "Bravo", fish_species: "Tilapia", health_status: "ENDANGERED", demo: { minutes: 1, readings: { "Dissolved oxygen": 2.1 } } },
+      { id: "3", pond_id_code: "P3", name: "Charlie", fish_species: "Catfish", health_status: "ALERT", demo: { minutes: 1, readings: { "Dissolved oxygen": 4.2 } } },
+      { id: "4", pond_id_code: "P4", name: "Delta", fish_species: "Tilapia", health_status: "SAFE", demo: { minutes: 300, readings: { "Dissolved oxygen": 6.0 } } }
+    ];
+    latestPondCache.clear();
+    ponds.forEach((p) => latestPondCache.set(String(p.id), buildDemoLatest(p)));
+  `, context);
+  const all = vm.runInContext("ponds", context);
+  const bySeverity = moduleExports.filterAndSortPonds(all, { sort: "severity" });
+  assert.deepEqual(Array.from(bySeverity, (p) => p.id), ["2", "3", "4", "1"]);
+
+  const criticalOnly = moduleExports.filterAndSortPonds(all, { status: "ENDANGERED" });
+  assert.deepEqual(Array.from(criticalOnly, (p) => p.id), ["2"]);
+
+  const staleOnly = moduleExports.filterAndSortPonds(all, { status: "STALE" });
+  assert.deepEqual(Array.from(staleOnly, (p) => p.id), ["4"]);
+
+  const catfishOnly = moduleExports.filterAndSortPonds(all, { species: "Catfish" });
+  assert.deepEqual(Array.from(catfishOnly, (p) => p.id), ["3", "1"]);
+
+  const searched = moduleExports.filterAndSortPonds(all, { query: "delta" });
+  assert.deepEqual(Array.from(searched, (p) => p.id), ["4"]);
+});
+
+test("setOfflineState toggles the offline banner visibility and detail", () => {
+  const { elements, moduleExports } = createSandbox();
+  moduleExports.setOfflineState(true);
+  assert.equal(elements.get("offline-banner").classList.contains("hidden"), false);
+  assert.match(elements.get("offline-banner-detail").textContent, /cannot be updated/i);
+  moduleExports.setOfflineState(false);
+  assert.equal(elements.get("offline-banner").classList.contains("hidden"), true);
+});
+
+test("csvCell neutralizes formula injection and escapes commas and quotes", () => {
+  const { moduleExports } = createSandbox();
+  assert.equal(moduleExports.csvCell("=SUM(A1:A2)"), "'=SUM(A1:A2)");
+  assert.equal(moduleExports.csvCell("+123"), "'+123");
+  assert.equal(moduleExports.csvCell('hello, "world"'), '"hello, ""world"""');
+  assert.equal(moduleExports.csvCell("normal"), "normal");
+});
+
+test("exportTelemetryCsv downloads readings in demo mode with simulated label", async () => {
+  const { context, moduleExports, downloads } = createSandbox();
+  vm.runInContext(
+    'isDemoMode = true; selectedPondId = "demo-1"; ponds = [demoPonds[0]];',
+    context
+  );
+  context.__toasts = [];
+  vm.runInContext("showToast = (message, tone) => { globalThis.__toasts.push([message, tone]); };", context);
+  await moduleExports.exportTelemetryCsv();
+  assert.equal(downloads.length, 1);
+  assert.match(String(downloads[0].parts[0]), /Pond ID,Pond name,Species/);
+  assert.match(String(downloads[0].parts[0]), /demo \(simulated\)/);
+  assert.match(context.__toasts[0][0], /Exported/);
+});

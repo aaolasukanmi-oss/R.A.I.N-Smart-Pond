@@ -4,5 +4,5 @@
     "builder.runDevServer": false,
     "builder.autoDetectDevServer": false,
     "builder.launchType": "browser",
-    "CodeGPT.apiKey": "Anthropic"
+    "CodeGPT.apiKey": "CodeGPT Plus Beta"
 }
